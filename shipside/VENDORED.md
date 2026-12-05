@@ -4,7 +4,7 @@ Copied from https://github.com/at-inc/shipside at commit `6fb2641a8d68546cb18572
 
 The workflows run this copy from the default branch, never from a release branch. That keeps the tooling reviewed and pinned without a token for the private at-inc/shipside repository.
 
-The builder the workflows run (`uses: at-inc/shipside/.github/workflows/build.yml@a826b96b0e3cf6da4cd3fa38823bbd1971538690`) is pinned separately: `build.yml` is unchanged between that commit and this one, and moving the pin needs a new targets version, signed by the threshold, in each ledger (`ledger/` and `ledger-production/`). Until then the tooling here may be newer than the builder.
+The builder the workflows run (`uses: at-inc/shipside/.github/workflows/build.yml@4b84a0d17a284659d88196b9d38456d428c5ed8f`) is pinned separately: `build.yml` is unchanged between that commit and this one, and moving the pin needs a new targets version, signed by the threshold, in each ledger (`ledger/` and at-inc/shipside-ledger). Until then the tooling here may be newer than the builder.
 
 To update the tooling, copy a new commit. To move the builder, also change the commit in the workflows' `uses:` line and in `release.yml`'s `BUILDER_COMMIT`, after the latest targets of both ledgers approve it:
 

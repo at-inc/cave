@@ -1,7 +1,8 @@
-# CAVE copy of Shipside's template (at-inc/shipside@a826b96b0e3cf6da4cd3fa38823bbd1971538690, .github/workflows/publish.yml).
-# Changes from the template: LEDGER_DIR is ledger/ (staging) or ledger-production/ (production), by channel;
-# the tooling is the vendored copy in shipside/ (at the pinned
-# commit) and the pinned root is CAVE's compiled-in root for the channel, both from this repository's default branch;
+# CAVE copy of Shipside's template (at-inc/shipside@4b84a0d17a284659d88196b9d38456d428c5ed8f, .github/workflows/publish.yml).
+# Changes from the template: staging only (LEDGER_DIR is ledger/, branches shipside/cave/staging/<sequence>);
+# production releases are published by the production ledger repository at-inc/shipside-ledger (its workflows are
+# release/ledger-workflows/ in at-inc/kms). The tooling is the vendored copy in shipside/ (at the pinned commit) and
+# the pinned root is CAVE's compiled-in staging root, both from this repository's default branch;
 # the deploy hook targets this repository with its own token (repository_dispatch, which GITHUB_TOKEN may trigger).
 # Publishes a release whose signatures meet the threshold (spec/FORMAT.md §7, §9; DESIGN D4):
 #   1. log the release's signing digest under one of its counted signers and fetch the proof.
@@ -43,13 +44,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # One ledger per channel, because each has its own root chain (FORMAT §8.1): ledger/ for staging (dev root),
-  # ledger-production/ for production (the key ceremony's root).
-  LEDGER_DIR: ${{ startsWith(inputs.branch, 'shipside/cave/production/') && 'ledger-production' || 'ledger' }}
-  # The pinned root payloads are CAVE's own compiled-in roots (shipside-root.json for production,
-  # shipside-root-staging.json for staging), read from CAVE's default branch, never from the ledger
-  # or a release branch.
-  PINNED_ROOT_DIR: enclave/deploy
+  # The staging ledger (dev root). Production has its own root chain (FORMAT §8.1) in at-inc/shipside-ledger.
+  LEDGER_DIR: ledger
+  # The pinned root payload is CAVE's own compiled-in staging root, read from CAVE's default branch, never from the
+  # ledger or a release branch.
+  PINNED_ROOT: enclave/deploy/shipside-root-staging.json
 
 jobs:
   publish:
@@ -91,7 +90,10 @@ jobs:
       - name: Validate the branch name
         env:
           BRANCH: ${{ inputs.branch }}
-        run: node tooling/tools/bin/shipside info --branch "$BRANCH" > /dev/null
+        run: |
+          set -euo pipefail
+          node tooling/tools/bin/shipside info --branch "$BRANCH" > /dev/null
+          case "$BRANCH" in shipside/cave/staging/*) ;; *) echo "::error::$BRANCH is not a CAVE staging release (production lives in at-inc/shipside-ledger)"; exit 1 ;; esac
       - name: Check out the release branch (data only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,7 +139,7 @@ jobs:
           N: ${{ steps.info.outputs.sequence }}
         run: |
           node tooling/tools/bin/shipside assemble --ledger "ledger/$LEDGER_DIR" --product "$P" --channel "$C" --sequence "$N" \
-            --trusted-root "cave-main/$PINNED_ROOT_DIR/shipside-root$([ "$C" = production ] || printf %s -staging).json" --require ts,rust,cpp
+            --trusted-root "cave-main/$PINNED_ROOT" --require ts,rust,cpp
       - name: Commit, tag, merge
         env:
           GH_TOKEN: ${{ github.token }}
@@ -234,7 +236,7 @@ jobs:
           N: ${{ needs.publish.outputs.sequence }}
         run: |
           set -euo pipefail
-          export SHIPSIDE_TRUSTED_ROOT="cave-main/$PINNED_ROOT_DIR/shipside-root$([ "$C" = production ] || printf %s -staging).json"
+          export SHIPSIDE_TRUSTED_ROOT="cave-main/$PINNED_ROOT"
           sel=(--ledger "ledger/$LEDGER_DIR" --product "$P" --channel "$C" --sequence "$N")
           node tooling/tools/bin/shipside bot rekor "${sel[@]}"
           node tooling/tools/bin/shipside bot published "${sel[@]}"
