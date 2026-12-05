@@ -156,8 +156,12 @@ if [ -n "${PREDECESSOR_INSTANCE:-}" ] && [ -z "$pred_url" ]; then
   ip=$(aws ec2 describe-instances --instance-ids "$PREDECESSOR_INSTANCE" --query 'Reservations[0].Instances[0].PrivateIpAddress' --output text)
   pred_url="http://$ip:8443"
 fi
+# The enclave and the parent read release.json in at most 64 KiB. Attachments (the provenance copies signers check)
+# are OPTIONAL and ignored by verifiers (FORMAT §6.1 bundle), and public-good provenance makes them large, so the
+# enclave gets the bundle without them; the full bundle stays in the ledger and in the releases bucket.
+jq -c 'del(.attachments)' "$bundle" > "$work/bundle-enclave.json"
 jq -n --argjson version "$sequence" --arg pcr0 "$pcr0" --arg key "$key" --arg channel "$channel" --arg id "$release_id" \
-  --slurpfile bundle "$bundle" --arg genesis "${GENESIS:-}" --arg pred "$pred_url" \
+  --slurpfile bundle "$work/bundle-enclave.json" --arg genesis "${GENESIS:-}" --arg pred "$pred_url" \
   '{version: $version, pcr0: $pcr0, releaseId: $id, kmsKeyArn: $key, profile: $channel, channel: $channel, bundle: $bundle[0]}
    + (if $genesis == "1" then {genesis: true} else {} end)
    + (if $pred != "" then {predecessorUrl: $pred} else {} end)' > "$work/release.json"
