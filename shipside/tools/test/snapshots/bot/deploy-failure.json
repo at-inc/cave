@@ -1,0 +1,77 @@
+{
+  "text": "Deploy of cave production #17 FAILED. Independent check passed.",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": ":rotating_light: Deploy of cave production #17 failed",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*The deploy failed.* Open the run to see what went wrong."
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "Detail: stack update failed (rollback complete)"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "fields": [
+        {
+          "type": "mrkdwn",
+          "text": "*Product*\n`cave`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Channel*\n`production`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Sequence*\n17"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Version*\n`1.4.0`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Release*\n`7f31745e72db`"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":white_check_mark: *Independent check passed.* The bot re-verified what exists so far. It is a second opinion only: it approves nothing."
+      }
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View run",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/actions/runs/123456",
+          "action_id": "run",
+          "style": "danger"
+        }
+      ]
+    }
+  ]
+}

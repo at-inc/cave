@@ -1,0 +1,35 @@
+{
+  "text": "Test message from Shipside Releases. Nothing to do.",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": ":wave: Test message from Shipside Releases",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "This is a test, so there is nothing to do. If you can read this, release notices will reach you here."
+      }
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View run",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/actions/runs/123456",
+          "action_id": "run"
+        }
+      ]
+    }
+  ]
+}

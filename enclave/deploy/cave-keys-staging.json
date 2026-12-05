@@ -1,0 +1,8 @@
+{
+  "callers": [
+    {"service": "api", "public": "6f9463281415501ea7ddd9bfccf0544c0d30b1a69e2d1bc4475a6f7b8c2400d8"},
+    {"service": "cloud-vault", "public": "c14dd485259673f0f275ae6eaf49e8901888648d87c9ece6168ad2e03ab16c2d"},
+    {"service": "cloud-agent", "public": "ffe61a473d90ded4f6f432e49eb3c8e2598b0145a24f5efc7130e6efee32f1ff"}
+  ],
+  "capabilityKeys": ["c2cd22d05194a50602c73416185f7ef669214c29c4cb1d21e1c04d8623eafe41"]
+}

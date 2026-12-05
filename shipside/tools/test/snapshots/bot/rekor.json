@@ -1,0 +1,77 @@
+{
+  "text": "cave production #17 is in the transparency log. Independent check passed.",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": ":scroll: cave production #17 is in the transparency log",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "Logged in Rekor at index <https://search.sigstore.dev/?logIndex=987654321|987654321>. Nothing for you to do."
+      }
+    },
+    {
+      "type": "section",
+      "fields": [
+        {
+          "type": "mrkdwn",
+          "text": "*Product*\n`cave`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Channel*\n`production`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Sequence*\n17"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Version*\n`1.4.0`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Release*\n`7f31745e72db`"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":white_check_mark: *Independent check passed.* The bot re-verified what exists so far. It is a second opinion only: it approves nothing."
+      }
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View log entry",
+            "emoji": true
+          },
+          "url": "https://search.sigstore.dev/?logIndex=987654321",
+          "action_id": "log"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View run",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/actions/runs/123456",
+          "action_id": "run"
+        }
+      ]
+    }
+  ]
+}

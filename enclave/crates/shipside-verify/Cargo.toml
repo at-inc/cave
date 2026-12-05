@@ -1,0 +1,15 @@
+[package]
+name = "shipside-verify"
+description = "Reference verifier for Shipside release bundles (format v1)"
+# Vendored from at-inc/shipside rust/shipside-verify at 0e8ac2a (see VENDORED.md). Only this manifest
+# differs from upstream: the [workspace.package] values are written out instead of inherited.
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.82"
+repository = "https://github.com/at-inc/shipside"
+publish = false
+
+[dependencies]
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "arithmetic"] }
+sha2 = { version = "0.10", default-features = false }

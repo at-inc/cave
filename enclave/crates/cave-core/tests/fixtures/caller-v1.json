@@ -1,0 +1,64 @@
+{
+  "description": "One signed CAVE call (aside.cave.call.v1) with the public dev caller key of the api service, and every service's dev caller key with the methods it may sign (auth::SERVICE_METHODS). Ed25519 is deterministic: signing `message` with the seed gives exactly `headers.x-cave-sig`.",
+  "service": "api",
+  "keyLabel": "aside-vault-dev/cave-caller/api",
+  "seed": "N7tHGaGfAF-lafZoPHYs2EZiUS31kOtrSGCzBjXeM00",
+  "public": "a98aa56f41557dc37c5d6cd5c7cd3ce9c94edda42c76266bbcdc75466bf07538",
+  "method": "challenge",
+  "body": "{\"userId\":\"7f9c2ba4-e88f-4d2a-9b6f-000000000001\",\"deviceNonce\":\"BwcHBwcHBwcHBwcHBwcHBw\"}",
+  "bodySha256": "835d1e8b27706c8414c2c9441693267ee5846aba5c7308c77247449ca6e4c9bf",
+  "nonceBytes": "000102030405060708090a0b0c0d0e0f",
+  "message": "aside.cave.call.v1\nchallenge\n835d1e8b27706c8414c2c9441693267ee5846aba5c7308c77247449ca6e4c9bf\n1795608000000\nAAECAwQFBgcICQoLDA0ODw\nc927caeb7e92961e",
+  "headers": {
+    "x-cave-key": "c927caeb7e92961e",
+    "x-cave-ts": "1795608000000",
+    "x-cave-nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "x-cave-sig": "gyp50hJGuSRzzgPq7Jw5xvWu1S93MSEt-1P1w9iKq6y80L8VtKbBhvs2x1niaiaGXKGPBHR4BFxpVAGj0vvxAg"
+  },
+  "enclaveNowMs": 1795608030000,
+  "devCallers": [
+    {
+      "service": "api",
+      "keyLabel": "aside-vault-dev/cave-caller/api",
+      "public": "a98aa56f41557dc37c5d6cd5c7cd3ce9c94edda42c76266bbcdc75466bf07538",
+      "kid": "c927caeb7e92961e",
+      "methods": [
+        "challenge",
+        "grant",
+        "revoke",
+        "pin",
+        "reset",
+        "approve",
+        "readLog",
+        "passwordRecovery",
+        "sealCookies",
+        "connectorConnect",
+        "connectorForward"
+      ]
+    },
+    {
+      "service": "cloud-vault",
+      "keyLabel": "aside-vault-dev/cave-caller/cloud-vault",
+      "public": "900c3becee18de7f7cc61f40321904c1c180383f700760b0608a00c1af26cbce",
+      "kid": "d7c974f844216e37",
+      "methods": [
+        "overview",
+        "reveal",
+        "totp",
+        "passkeySign",
+        "secretFetch"
+      ]
+    },
+    {
+      "service": "cloud-agent",
+      "keyLabel": "aside-vault-dev/cave-caller/cloud-agent",
+      "public": "29f609fa67ff6a987d5c1002dd8c1374d4980c6580008033d465b062fbef46db",
+      "kid": "5345ee3424210088",
+      "methods": [
+        "cookies",
+        "sealCookies",
+        "profileKey"
+      ]
+    }
+  ]
+}

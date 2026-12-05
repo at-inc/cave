@@ -1,0 +1,53 @@
+{
+  "text": "Shipside monitor alarm: 3 findings. Stop and investigate.",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": ":rotating_light: Monitor alarm: 3 findings",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*Something was signed or tagged outside the published, verified chain.* Stop and investigate before you sign anything else. Findings are log entries under watched keys that no release explains, envelopes that do not verify, or forks."
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "• `unexplained`, log index 4242, digest `aaaaaaaaaaaaaaaa`\n• `fork`, digest `bbbbbbbbbbbbbbbb`\n• `finding`"
+      }
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Open monitor issue",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/issues/7",
+          "action_id": "issue",
+          "style": "danger"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View run",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/actions/runs/123456",
+          "action_id": "run"
+        }
+      ]
+    }
+  ]
+}

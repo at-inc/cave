@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["shipside-verify", "shipside-verify-cli", "shipside-testgen"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.82"
+repository = "https://github.com/at-inc/shipside"
+
+# Signature verification is slow without optimization; the tests run every
+# vector through the verifier, so optimize dependencies even in dev builds.
+[profile.dev.package."*"]
+opt-level = 3

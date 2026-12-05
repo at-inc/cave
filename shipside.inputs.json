@@ -1,0 +1,5 @@
+{
+  "script": "tools/builder.sh",
+  "outputs": ["enclave/out/cave.eif", "enclave/out/cave-parent", "enclave/out/pcrs.json", "enclave/out/custom.json"],
+  "inputs": []
+}

@@ -1,0 +1,109 @@
+# Deploys a CAVE release that Shipside published (<ledger>/releases/cave/<channel>/<sequence>/bundle.json, where the ledger
+# is ledger/ for staging and ledger-production/ for production).
+# Triggered by Shipside's deploy hook (repository_dispatch "shipside-release": a trigger, not trust) or by hand.
+# tools/deploy.sh verifies the bundle with the enclave's own verifier, checks and rebuilds the artifacts, creates the
+# per-release KMS key from the fixed template (E1) and restarts the enclaves via SSM.
+# The deploy role (GitHub OIDC, `release` environment) can only do those steps. It cannot make a release that
+# receives keys: the enclave (E2) and clients (L5) verify the Shipside bundle themselves.
+name: deploy
+on:
+  repository_dispatch:
+    types: [shipside-release]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: production or staging
+        required: true
+        type: choice
+        options: [staging, production]
+      sequence:
+        description: Release sequence
+        required: true
+      artifacts-run:
+        description: Run id of the build whose attested artifacts to deploy (empty for production, which rebuilds)
+        required: false
+      genesis:
+        description: Boot as a first release (new service keys) even if the release lists predecessors
+        type: boolean
+        default: false
+concurrency: deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm
+    environment: release
+    permissions:
+      id-token: write
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Pick the release
+        id: pick
+        env:
+          P_CHANNEL: ${{ github.event.client_payload.channel || inputs.channel }}
+          P_SEQUENCE: ${{ github.event.client_payload.sequence || inputs.sequence }}
+          P_PRODUCT: ${{ github.event.client_payload.product || 'cave' }}
+          P_RUN: ${{ github.event.client_payload.buildRun || inputs.artifacts-run }}
+        run: |
+          [ "$P_PRODUCT" = cave ] || { echo "not a CAVE release: $P_PRODUCT"; exit 0; }
+          [[ "$P_CHANNEL" =~ ^(production|staging)$ ]] && [[ "$P_SEQUENCE" =~ ^[1-9][0-9]*$ ]] || { echo "::error::bad channel or sequence"; exit 1; }
+          [[ -z "$P_RUN" || "$P_RUN" =~ ^[0-9]+$ ]] || { echo "::error::bad run id"; exit 1; }
+          # One ledger per channel (each has its own root chain): ledger/ for staging, ledger-production/ for production.
+          ledger=$([ "$P_CHANNEL" = production ] && echo ledger-production || echo ledger)
+          [ -f "$ledger/releases/cave/$P_CHANNEL/$P_SEQUENCE/release.json" ] && { echo "already deployed"; exit 0; }
+          { echo "channel=$P_CHANNEL"; echo "sequence=$P_SEQUENCE"; echo "run=$P_RUN"; echo "ledger=$ledger"; } >> "$GITHUB_OUTPUT"
+      - name: Fetch the attested artifacts
+        id: artifacts
+        if: steps.pick.outputs.channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ steps.pick.outputs.run }}
+          DIR: ${{ steps.pick.outputs.ledger }}/releases/cave/${{ steps.pick.outputs.channel }}/${{ steps.pick.outputs.sequence }}
+        run: |
+          set -euo pipefail
+          # The release workflow run that built source.commit (a pointer only: deploy.sh checks every file
+          # against the signed statement). Without one, deploy.sh rebuilds.
+          if [ -z "$RUN" ]; then
+            commit=$(jq -r '.release.payload' "$DIR/bundle.json" | base64 -d | jq -r .source.commit)
+            RUN=$(gh run list --workflow release.yml --commit "$commit" --status success --json databaseId --jq '.[0].databaseId // ""')
+          fi
+          if [ -n "$RUN" ]; then gh run download "$RUN" --name shipside-outputs --dir artifacts && echo "dir=artifacts" >> "$GITHUB_OUTPUT"; fi
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: steps.pick.outputs.channel
+        with:
+          # Each channel has its own CAVE and deploy role (infrastructure/vault.ts); the production role is fixed.
+          role-to-assume: ${{ steps.pick.outputs.channel == 'production' && 'arn:aws:iam::617255150927:role/aside-vault/aside-vault-production-release-deploy' || vars.DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Deploy
+        if: steps.pick.outputs.channel
+        env:
+          ARTIFACTS: ${{ steps.artifacts.outputs.dir }}
+          DIR: ${{ steps.pick.outputs.ledger }}/releases/cave/${{ steps.pick.outputs.channel }}/${{ steps.pick.outputs.sequence }}
+          NAME: ${{ steps.pick.outputs.channel }}-${{ steps.pick.outputs.sequence }}
+          FORCE_GENESIS: ${{ inputs.genesis || false }}
+          GENESIS_VAR: ${{ vars.CAVE_GENESIS }}
+        run: |
+          set -euo pipefail
+          # No predecessors: a first release (genesis) creates its service keys. Otherwise one running parent keeps the
+          # predecessor while the others boot the successor, which receives the keys from it (E2).
+          preds=$(jq -r '.release.payload' "$DIR/bundle.json" | base64 -d | jq '.predecessors | length')
+          # Recovery: the input, or the repository variable CAVE_GENESIS naming this release (e.g. staging-6), forces
+          # a genesis boot when no predecessor is running to forward keys.
+          if [ "$preds" = 0 ] || [ "$FORCE_GENESIS" = true ] || [ "$GENESIS_VAR" = "$NAME" ]; then
+            export GENESIS=1
+          else
+            PREDECESSOR_INSTANCE=$(aws ec2 describe-instances --filters Name=tag:aside:stack,Values=vault Name=instance-state-name,Values=running \
+              --query 'Reservations[].Instances[].InstanceId' --output text | tr '\t' '\n' | sort | head -1)
+            export PREDECESSOR_INSTANCE
+          fi
+          tools/deploy.sh "${{ steps.pick.outputs.channel }}" "${{ steps.pick.outputs.sequence }}"
+      - name: Record the deployed release
+        if: steps.pick.outputs.channel
+        run: |
+          git switch main
+          git config user.name "cave-release"
+          git config user.email "release-bot@users.noreply.github.com"
+          git add "${{ steps.pick.outputs.ledger }}/releases"
+          git commit -m "release: deployed cave ${{ steps.pick.outputs.channel }} ${{ steps.pick.outputs.sequence }}"
+          git push origin main

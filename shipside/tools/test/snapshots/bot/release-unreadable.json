@@ -1,0 +1,42 @@
+{
+  "text": "Could not read cave production #17 (signature event). Independent check FAILED (statement).",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": ":x: Could not read cave production #17",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "The bot got a `signature` event, but could not read the release from the ledger."
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":x: *Independent check failed* (`statement`). Do not sign until someone has found out why."
+      }
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View run",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/actions/runs/123456",
+          "action_id": "run"
+        }
+      ]
+    }
+  ]
+}

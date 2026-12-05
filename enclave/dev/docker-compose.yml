@@ -1,0 +1,21 @@
+# Dev MinIO for cave --mode dev (spec §12 "Dev mode"). Local only; fixed dev credentials.
+# The MinIO project stopped publishing images; pgsty/minio is the maintained community build of the same server.
+# cave creates the buckets at startup: aside-vault-log-dev (versioned, Object Lock COMPLIANCE 1 day) and
+# aside-vault-sealed-dev (versioned). Data lives on the named volume; `docker compose down -v` wipes it.
+name: aside-vault-dev
+services:
+  minio:
+    # RELEASE.2026-08-04T00-00-00Z, multi-arch index digest.
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    command: ["minio", "server", "/data", "--address", ":9000", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: aside-vault-dev
+      MINIO_ROOT_PASSWORD: aside-vault-dev-secret
+      MINIO_BROWSER: "on"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio-data:/data
+volumes:
+  minio-data:

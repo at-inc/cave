@@ -1,0 +1,237 @@
+# CAVE release: build with Shipside's approved reusable builder, draft the statement, open it for the signers.
+# Copy of Shipside's template (at-inc/shipside@a826b96b0e3cf6da4cd3fa38823bbd1971538690, .github/workflows/release.yml). Changes from the template:
+#   - product is cave; channel and sequence come from the committed cave-release.json, because the build compiles
+#     both into the image (they move the PCRs) and the builder runs tools/build.sh with no arguments;
+#   - the builder is at-inc/shipside/.github/workflows/build.yml@<pinned commit> on ubuntu-24.04-arm in docker
+#     mode (buildx, nitro-cli in docker, cargo fetch --locked), the mode targets approves for cave;
+#   - the statement's custom.nitro comes from the build's custom.json (FORMAT Appendix A.1);
+#   - the tooling is the vendored copy in shipside/ (at the pinned commit), and the pinned root is CAVE's compiled-in
+#     root for the channel, both from this repository's default branch.
+# Production signers rebuild before signing (targets policy, FORMAT §5.4): docker mode is not trusted alone.
+name: shipside-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version string (display only; verifiers order by sequence)
+        type: string
+        required: true
+
+permissions: {}
+
+env:
+  # One ledger per channel, because each has its own root chain (FORMAT §8.1): ledger/ for staging (dev root),
+  # ledger-production/ for production (the key ceremony's root). LEDGER_DIR is set per job from cave-release.json's channel.
+  INPUTS_FILE: shipside.inputs.json
+  # The pinned root payloads are CAVE's own compiled-in roots (shipside-root.json for production,
+  # shipside-root-staging.json for staging), read from CAVE's default branch, never from the ledger
+  # or a release branch.
+  PINNED_ROOT_DIR: enclave/deploy
+
+jobs:
+  build:
+    uses: at-inc/shipside/.github/workflows/build.yml@a826b96b0e3cf6da4cd3fa38823bbd1971538690
+    with:
+      config: shipside.inputs.json
+      runner: ubuntu-24.04-arm
+      docker: true
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      actions: read
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      product: ${{ steps.info.outputs.product }}
+      channel: ${{ steps.info.outputs.channel }}
+      sequence: ${{ steps.info.outputs.sequence }}
+      release_id: ${{ steps.info.outputs.release_id }}
+      branch: ${{ steps.pr.outputs.branch }}
+      pr: ${{ steps.pr.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Check out the vendored Shipside tooling and CAVE's pinned roots (default branch)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: cave-main
+          sparse-checkout: |
+            shipside
+            enclave/deploy
+          persist-credentials: false
+      - name: Use the vendored tooling
+        run: ln -s cave-main/shipside tooling
+      - name: Build the tooling
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          (cd ts && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+          (cd tools && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shipside-outputs
+          path: ${{ runner.temp }}/out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shipside-provenance
+          path: ${{ runner.temp }}/prov
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shipside-build-manifest
+          path: ${{ runner.temp }}/out
+      - name: Draft the statement
+        id: draft
+        env:
+          PRODUCT: cave
+          VERSION: ${{ inputs.version }}
+          DIGESTS: ${{ needs.build.outputs.digests }}
+          # The 40-hex commit pinned in the build job's `uses:` line.
+          BUILDER_COMMIT: a826b96b0e3cf6da4cd3fa38823bbd1971538690
+          SOURCE_REPO: ${{ github.server_url }}/${{ github.repository }}
+          SOURCE_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$DIGESTS" > "$RUNNER_TEMP/digests.json"
+          CHANNEL=$(jq -r .channel cave-release.json)
+          SEQUENCE=$(jq -r .sequence cave-release.json)
+          echo "CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
+          LEDGER_DIR=$([ "$CHANNEL" = production ] && echo ledger-production || echo ledger)
+          echo "LEDGER_DIR=$LEDGER_DIR" >> "$GITHUB_ENV"
+          node tooling/tools/bin/shipside draft --ledger "$LEDGER_DIR" \
+            --product "$PRODUCT" --channel "$CHANNEL" --version "$VERSION" --sequence "$SEQUENCE" \
+            --custom "$RUNNER_TEMP/out/custom.json" \
+            --artifacts-dir "$RUNNER_TEMP/out" --digests "$RUNNER_TEMP/digests.json" \
+            --provenance "$RUNNER_TEMP/prov/provenance.sigstore.json" \
+            --repository "$SOURCE_REPO" --commit "$GITHUB_SHA" --ref "$SOURCE_REF" \
+            --builder-id "github:at-inc/shipside/.github/workflows/build.yml@$BUILDER_COMMIT" > "$RUNNER_TEMP/release-id"
+      - name: Parsed release fields
+        id: info
+        env:
+          PRODUCT: cave
+        run: |
+          set -euo pipefail
+          # draft always takes the highest sequence of the product and channel.
+          seq=$(find "$LEDGER_DIR/releases/$PRODUCT/$CHANNEL" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E '^[1-9][0-9]*$' | sort -n | tail -1)
+          node tooling/tools/bin/shipside info --ledger "$LEDGER_DIR" --product "$PRODUCT" --channel "$CHANNEL" --sequence "$seq" | tee -a "$GITHUB_OUTPUT"
+      - name: Open the pull request for the signers
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          P: ${{ steps.info.outputs.product }}
+          C: ${{ steps.info.outputs.channel }}
+          N: ${{ steps.info.outputs.sequence }}
+          RID: ${{ steps.info.outputs.release_id }}
+          DIR: ${{ steps.info.outputs.release_dir }}
+          BASE: ${{ github.event.repository.default_branch }}
+          DEV: ${{ steps.info.outputs.dev }}
+          FIRST: ${{ steps.info.outputs.first }}
+        run: |
+          set -euo pipefail
+          branch="shipside/$P/$C/$N"
+          gh auth setup-git
+          git config user.name "shipside-release"
+          git config user.email "shipside-release@users.noreply.github.com"
+          git switch -c "$branch"
+          git add "$DIR"
+          git commit -q -m "shipside: draft $P/$C/$N ($RID)"
+          git push -q origin "$branch"
+          {
+            echo "Release statement for **$P/$C** sequence **$N**, release id \`$RID\`."
+            echo
+            echo "Signers: review and sign with your own tool. It uses the root you pinned at enrollment and re-checks everything it shows:"
+            echo
+            echo '```'
+            echo "git fetch origin $branch && git switch $branch"
+            extra=""
+            [ "$DEV" != true ] || extra=" --devlog ./$LEDGER_DIR/devlog"
+            echo "shipside-signer sign --ledger ./$LEDGER_DIR --product $P --channel $C --sequence $N --release $RID --yubikey$extra"
+            echo '```'
+            echo
+            if [ "$FIRST" = true ]; then
+              echo
+              echo "**WARNING: this is a first release (no predecessor).** Your signer will warn and require its first-release flag; add it only if you expected a first release."
+            fi
+            echo
+            echo "Push the signature file to this branch, or paste the printed \`shipside-sig/v1 ...\` line as a comment here."
+            echo "When the threshold is met, the collect workflow publishes (log entry, bundle, tag)."
+          } > "$RUNNER_TEMP/pr-body.md"
+          # The at-inc organization does not let Actions open pull requests. Signers then sign on the branch
+          # (collect runs on pushes to shipside/**) and anyone may open the pull request by hand.
+          url=$(gh pr create --base "$BASE" --head "$branch" \
+            --title "shipside: $P/$C/$N" --body-file "$RUNNER_TEMP/pr-body.md") \
+            || { url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$branch"; echo "::notice::no pull request (Actions may not open one here); sign on $branch"; }
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+  notify:
+    # The bot holds the chat token but no write permission; it re-checks independently (D8).
+    needs: draft
+    env:
+      LEDGER_DIR: ${{ needs.draft.outputs.channel == 'production' && 'ledger-production' || 'ledger' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Check out the vendored Shipside tooling and CAVE's pinned roots (default branch)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: cave-main
+          sparse-checkout: |
+            shipside
+            enclave/deploy
+          persist-credentials: false
+      - name: Use the vendored tooling
+        run: ln -s cave-main/shipside tooling
+      - name: Check out the release branch (data only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.draft.outputs.branch }}
+          path: ledger
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Build the tooling
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          (cd ts && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+          (cd tools && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shipside-outputs
+          path: ${{ runner.temp }}/out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shipside-build-manifest
+          path: ${{ runner.temp }}/out
+      - name: Draft notice with an independent check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_NOTIFY_USERS: ${{ vars.SLACK_NOTIFY_USERS }}
+          SLACK_RELEASE_WEBHOOK: ${{ secrets.SLACK_RELEASE_WEBHOOK }}
+          P: ${{ needs.draft.outputs.product }}
+          C: ${{ needs.draft.outputs.channel }}
+          N: ${{ needs.draft.outputs.sequence }}
+          PR: ${{ needs.draft.outputs.pr }}
+        run: |
+          SHIPSIDE_TRUSTED_ROOT="cave-main/$PINNED_ROOT_DIR/shipside-root$([ "$C" = production ] || printf %s -staging).json" node tooling/tools/bin/shipside bot draft --ledger "ledger/$LEDGER_DIR" --ledger-path "$LEDGER_DIR" \
+            --product "$P" --channel "$C" --sequence "$N" --pr "$PR" --artifacts "$RUNNER_TEMP/out" --print

@@ -1,0 +1,46 @@
+# Copyright The Shipside Authors.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Chromium build of the Shipside verifier. Place this directory at
+# //third_party/shipside (see INTEGRATION.md) and depend on
+# "//third_party/shipside:shipside_verify".
+
+config("shipside_verify_public_config") {
+  include_dirs = [ "include" ]
+}
+
+source_set("shipside_verify") {
+  sources = [
+    "include/shipside/verify.h",
+    "src/crypto.cc",
+    "src/crypto.h",
+    "src/encoding.cc",
+    "src/encoding.h",
+    "src/json.cc",
+    "src/json.h",
+    "src/rekor.cc",
+    "src/rekor.h",
+    "src/statement.h",
+    "src/verify.cc",
+  ]
+  public_configs = [ ":shipside_verify_public_config" ]
+  deps = [ "//third_party/boringssl" ]
+}
+
+executable("shipside_verify_tests") {
+  testonly = true
+  sources = [
+    "tests/bundle_tests.cc",
+    "tests/test.h",
+    "tests/test_keys.cc",
+    "tests/test_keys.h",
+    "tests/test_main.cc",
+    "tests/unit_tests.cc",
+    "tests/vector_tests.cc",
+  ]
+  include_dirs = [ "src" ]
+  deps = [
+    ":shipside_verify",
+    "//third_party/boringssl",
+  ]
+}

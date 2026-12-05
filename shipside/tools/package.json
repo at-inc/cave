@@ -1,0 +1,27 @@
+{
+  "name": "@shipside/tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shipside release tooling: draft, collect, Rekor, dev log, assemble, provenance, monitor and the chat bot",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "shipside": "./bin/shipside"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "@shipside/verify": "file:../ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,142 @@
+{
+  "text": "Dry run of cave dev #3: nothing to sign. Independent check passed.",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": "Dry run: cave dev #3, nothing to sign",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "This is a dry run of the release pipeline. Nothing to sign."
+      }
+    },
+    {
+      "type": "section",
+      "fields": [
+        {
+          "type": "mrkdwn",
+          "text": "*Product*\n`cave`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Channel*\n`dev`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Sequence*\n3"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Version*\n`1.4.0`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Release*\n`7f31745e72db`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Commits*\n<https://github.com/at-inc/cave/compare/2222222222222222222222222222222222222222...1111111111111111111111111111111111111111|2222222...1111111>"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Floor*\n12"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Signatures*\n0 of 2 holders"
+        }
+      ]
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "Release id `7f31745e72db48ce73060407cdc150afb4a41302070f6e718aa85089621b5fa2`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "Builder `github:at-inc/shipside/.github/workflows/build.yml@3333333333333333333333333333333333333333`"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*Artifacts*\n• `cave.eif`: 412345678 bytes, sha256 `abababababababab`\n• `build-manifest.json`: 512 bytes, sha256 `cdcdcdcdcdcdcdcd`"
+      }
+    },
+    {
+      "type": "divider"
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":white_check_mark: *Independent check passed.* The bot re-verified what exists so far. It is a second opinion only: it approves nothing."
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "signatures: 0 of 2 holders"
+        }
+      ]
+    },
+    {
+      "type": "divider"
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "Nothing to sign in a dry run, so there are no signing steps."
+        }
+      ]
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Open pull request",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/pull/42",
+          "action_id": "pr"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View run",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/actions/runs/123456",
+          "action_id": "run"
+        }
+      ]
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "Everything here is a hint. Your signer shows only what it parsed and verified itself: go by what it shows."
+        }
+      ]
+    }
+  ]
+}

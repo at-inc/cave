@@ -1,0 +1,68 @@
+{
+  "description": "Artifact checks (FORMAT.md 7.7). statement: base64 of a canonical release statement payload. Each vector checks bytes (base64) as the artifact named artifact.",
+  "statement": "eyJfdHlwZSI6InNoaXBzaWRlL3JlbGVhc2UvdjEiLCJhcnRpZmFjdHMiOlt7Im5hbWUiOiJjYXZlLmVpZiIsInNoYTI1NiI6ImIwOTY0NjZiZjUwNWMxZDJmYjUzNDYzZTkwZDBkOWM4ZjMwZmZlNGVhNjM1ZDNhODA4Yjc3MmFhZWRkYmUzNDIiLCJzaXplIjoyNTZ9XSwiYnVpbGRlciI6eyJpZCI6ImdpdGh1YjphdC1pbmMvc2hpcHNpZGUvLmdpdGh1Yi93b3JrZmxvd3MvYnVpbGQueW1sQGE1NzBmM2Y4MmZjNTVhZDk1NzVjNmQ3MTA1NTI3NDk4MDU2ZTY0ZjkiLCJwcm92ZW5hbmNlIjpbeyJhcnRpZmFjdCI6ImNhdmUuZWlmIiwic2hhMjU2IjoiNDcwZDJiOGYzNmU4Yjc2MjBjM2Q0ZTg0ZDU4MDc3OGFhNDcyZDgyNGVlYmI2ZDI0Yzc0NWJjNDFhNTA5YjdiNiJ9XX0sImNoYW5uZWwiOiJwcm9kdWN0aW9uIiwiY3VzdG9tIjp7ImJ1aWxkTm90ZSI6InRlc3QgdmVjdG9yIiwibmVzdGVkIjp7Imxpc3QiOlsxLDIseyJmbGFnIjp0cnVlfV19fSwiZmxvb3IiOjE1LCJwcmVkZWNlc3NvcnMiOlsiMTU5NDk3NTQzZDI0MGMwYjM1YjRmOTJmMzBkM2IwY2YwOGJkNzM3N2ExMjI3NWQ4YWMwYzhjM2U1N2NiYTE5OCJdLCJwcm9kdWN0IjoiY2F2ZSIsInNlcXVlbmNlIjoxNywic291cmNlIjp7ImNvbW1pdCI6ImYzNDdiM2MwOTQ1MjgxOTQwYWE0NjJlZGQ2MDM2ZGYwOGIxMWVkYzUiLCJwcmV2aW91c0NvbW1pdCI6ImZiYzk1YjMyYWM1MTMwZWUzZmNjNjNmMTI2ODI5YWZhZTdiNTJiMGIiLCJyZWYiOiJyZWZzL3RhZ3MvdjEuNC4wIiwicmVwb3NpdG9yeSI6Imh0dHBzOi8vZ2l0aHViLmNvbS9leGFtcGxlLW9yZy9jYXZlIn0sInZlcnNpb24iOiIxLjQuMCJ9",
+  "vectors": [
+    {
+      "artifact": "cave.eif",
+      "bytes": "c2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCg==",
+      "expect": {
+        "ok": true
+      },
+      "name": "right"
+    },
+    {
+      "artifact": "cave.eif",
+      "bytes": "c2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlm",
+      "expect": {
+        "error": "E_ARTIFACT",
+        "ok": false
+      },
+      "name": "wrong-size-truncated"
+    },
+    {
+      "artifact": "cave.eif",
+      "bytes": "c2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCgA=",
+      "expect": {
+        "error": "E_ARTIFACT",
+        "ok": false
+      },
+      "name": "wrong-size-extended"
+    },
+    {
+      "artifact": "cave.eif",
+      "bytes": "cmhpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCg==",
+      "expect": {
+        "error": "E_ARTIFACT",
+        "ok": false
+      },
+      "name": "wrong-digest-same-size"
+    },
+    {
+      "artifact": "other.eif",
+      "bytes": "c2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCg==",
+      "expect": {
+        "error": "E_ARTIFACT",
+        "ok": false
+      },
+      "name": "unlisted-name"
+    },
+    {
+      "artifact": "Cave.eif",
+      "bytes": "c2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCnNoaXBzaWRlIHRlc3QgYXJ0aWZhY3QgY2F2ZS5laWYKc2hpcHNpZGUgdGVzdCBhcnRpZmFjdCBjYXZlLmVpZgpzaGlwc2lkZSB0ZXN0IGFydGlmYWN0IGNhdmUuZWlmCg==",
+      "expect": {
+        "error": "E_ARTIFACT",
+        "ok": false
+      },
+      "name": "name-differs-in-case"
+    },
+    {
+      "artifact": "cave.eif",
+      "bytes": "",
+      "expect": {
+        "error": "E_ARTIFACT",
+        "ok": false
+      },
+      "name": "empty-file"
+    }
+  ]
+}

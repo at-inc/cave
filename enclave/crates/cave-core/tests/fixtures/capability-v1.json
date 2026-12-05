@@ -1,0 +1,18 @@
+{
+  "description": "One user capability (compact EdDSA JWT) minted with the public dev capability key. Header and payload are compact JSON in exactly this member order; Ed25519 is deterministic, so the same inputs give exactly `token`.",
+  "keyLabel": "aside-vault-dev/cave-capability",
+  "seed": "GnhQ-Dg3V-Se4VGgcvcVxqz86Yt0Jc22LF62edFZXJY",
+  "public": "6a70d3f78f1935da6ca305b1865771c158fcbe0edda32dad5944da696aaa9985",
+  "kid": "d452d7ed91ceffcd",
+  "iss": "aside.app",
+  "aud": "aside-cloud-vault",
+  "sub": "7f9c2ba4-e88f-4d2a-9b6f-000000000001",
+  "iat": 1795608000,
+  "exp": 1795611600,
+  "jti": "oKGio6SlpqeoqaqrrK2urw",
+  "scope": "cloud-vault",
+  "headerJson": "{\"alg\":\"EdDSA\",\"typ\":\"JWT\",\"kid\":\"d452d7ed91ceffcd\"}",
+  "payloadJson": "{\"iss\":\"aside.app\",\"aud\":\"aside-cloud-vault\",\"sub\":\"7f9c2ba4-e88f-4d2a-9b6f-000000000001\",\"iat\":1795608000,\"exp\":1795611600,\"jti\":\"oKGio6SlpqeoqaqrrK2urw\",\"scope\":\"cloud-vault\"}",
+  "token": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCIsImtpZCI6ImQ0NTJkN2VkOTFjZWZmY2QifQ.eyJpc3MiOiJhc2lkZS5hcHAiLCJhdWQiOiJhc2lkZS1jbG91ZC12YXVsdCIsInN1YiI6IjdmOWMyYmE0LWU4OGYtNGQyYS05YjZmLTAwMDAwMDAwMDAwMSIsImlhdCI6MTc5NTYwODAwMCwiZXhwIjoxNzk1NjExNjAwLCJqdGkiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3Iiwic2NvcGUiOiJjbG91ZC12YXVsdCJ9.57LaaZ_m5TY5d9eWRYHfM4SX-e5aZtYwnt7fiYhY8KEZkKzrmxhaViLl7dcyT9Tg_Z1H5PNRiBj7BQVeQlj1Bw",
+  "enclaveNowMs": 1795609800000
+}

@@ -1,0 +1,40 @@
+[package]
+name = "cave-core"
+description = "CAVE core (Confidential And Verifiable Enclave, Aside Vault): protocol, policy, write-ahead log and item crypto. No IO."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+sha2.workspace = true
+sha1.workspace = true
+hmac.workspace = true
+hkdf.workspace = true
+ed25519-dalek.workspace = true
+x25519-dalek.workspace = true
+crypto_box.workspace = true
+chacha20poly1305.workspace = true
+hpke.workspace = true
+opaque-ke.workspace = true
+p384.workspace = true
+p256.workspace = true
+ecdsa.workspace = true
+x509-cert.workspace = true
+der.workspace = true
+ciborium.workspace = true
+url.workspace = true
+zeroize.workspace = true
+rand_core.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+shipside-verify.workspace = true
+
+[dev-dependencies]
+rand_core = { workspace = true }
+tokio = { workspace = true }
+opaque-ke = { workspace = true }

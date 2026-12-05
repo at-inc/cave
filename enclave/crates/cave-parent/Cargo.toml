@@ -1,0 +1,17 @@
+[package]
+name = "cave-parent"
+description = "Parent-instance vsock proxy for CAVE (the Aside Vault enclave): TCP to vsock inbound, allowlisted vsock to TCP egress. No parsing of payloads."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "cave-parent"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio-vsock = "0.7.3"

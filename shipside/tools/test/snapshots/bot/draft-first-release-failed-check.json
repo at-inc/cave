@@ -1,0 +1,161 @@
+{
+  "text": "cave production #1 (1.4.0) is ready for your signature. Independent check FAILED (E_BUILDER).",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": ":writing_hand: cave production #1 is ready for your signature",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "This release needs the required holders to sign (two keys of one person count once). Review the changes, then sign on your Mac, after a rebuild on a separate machine."
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":warning: *This is a first release: there is no earlier release to compare with.* Review the whole source tree, not a diff. Your signer will warn you and ask for its first-release flag; add it only if you expected a first release."
+      }
+    },
+    {
+      "type": "section",
+      "fields": [
+        {
+          "type": "mrkdwn",
+          "text": "*Product*\n`cave`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Channel*\n`production`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Sequence*\n1"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Version*\n`1.4.0`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Release*\n`7f31745e72db`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Commits*\n<https://github.com/at-inc/cave/commit/1111111111111111111111111111111111111111|111111111111> (first release)"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Floor*\n12"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Signatures*\nunknown"
+        }
+      ]
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "Release id `7f31745e72db48ce73060407cdc150afb4a41302070f6e718aa85089621b5fa2`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "Builder `github:at-inc/shipside/.github/workflows/build.yml@3333333333333333333333333333333333333333`"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*Artifacts*\n• `cave.eif`: 412345678 bytes, sha256 `abababababababab`\n• `build-manifest.json`: 512 bytes, sha256 `cdcdcdcdcdcdcdcd`"
+      }
+    },
+    {
+      "type": "divider"
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":x: *Independent check failed* (`E_BUILDER`). Do not sign until someone has found out why."
+      }
+    },
+    {
+      "type": "divider"
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*1. On your signing Mac, get the release and its build policy*\n```\ngit fetch origin shipside/cave/production/1 &amp;&amp; git switch shipside/cave/production/1\njq -j .payload ./ledger/trust/targets/5.json | base64 -d &gt; targets-5.payload.json\n```"
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*2. On a separate machine with none of your signer material, rebuild (copy `targets-5.payload.json` there first)*\n```\nshipside-signer rebuild --source-url https://github.com/at-inc/cave --commit 1111111111111111111111111111111111111111 --product cave --channel production --sequence 1 --version 1.4.0 --policy-from targets-5.payload.json --out rebuild-1.json\n```"
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*3. Back on your signing Mac, sign with the rebuild output (copy `rebuild-1.json` back)*\n```\nshipside-signer sign --ledger ./ledger --product cave --channel production --sequence 1 --release 7f31745e72db48ce73060407cdc150afb4a41302070f6e718aa85089621b5fa2 --yubikey --rebuild-output rebuild-1.json\n```\nThen push `sigs/` to `shipside/cave/production/1`, or paste the printed `shipside-sig/v1` line as a comment on the PR."
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": ":iphone: The iPhone app cannot sign this release, because it needs a rebuild. Sign it on a Mac."
+        }
+      ]
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Open pull request",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/pull/42",
+          "action_id": "pr"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View run",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/actions/runs/123456",
+          "action_id": "run"
+        }
+      ]
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "Everything here is a hint. Your signer shows only what it parsed and verified itself: go by what it shows."
+        }
+      ]
+    }
+  ]
+}

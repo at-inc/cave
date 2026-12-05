@@ -1,0 +1,221 @@
+# CAVE copy of Shipside's template (at-inc/shipside@a826b96b0e3cf6da4cd3fa38823bbd1971538690, .github/workflows/collect.yml).
+# Changes from the template: LEDGER_DIR is ledger/ (staging) or ledger-production/ (production), by channel;
+# the tooling is the vendored copy in shipside/ (at the pinned
+# commit) and the pinned root is CAVE's compiled-in root for the channel, both from this repository's default branch;
+# the deploy hook targets this repository with its own token (repository_dispatch, which GITHUB_TOKEN may trigger).
+# Collects signatures for a drafted release (spec/FORMAT.md §3, DESIGN D8).
+#   push to shipside/** touching sigs/:   a signer pushed a sigs/<keyid>.json file
+#   issue_comment (created) on such a PR: a comment containing a `shipside-sig/v1 ...` line
+# Every signature is verified against the statement and the product role; who pushed or commented
+# does not matter. Valid ones are committed as sigs/<keyid>.json. When the threshold is met the
+# publish workflow runs.
+#
+# The tooling always runs from the default branch; the release branch is checked out as data only.
+# Only the collect job can write (contents: write); the bot job holds the chat secrets but no write.
+name: shipside-collect
+
+on:
+  push:
+    branches: ['shipside/**']
+    paths: ['**/sigs/*.json']
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: shipside-collect-${{ github.event.issue.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  # One ledger per channel, because each has its own root chain (FORMAT §8.1): ledger/ for staging (dev root),
+  # ledger-production/ for production (the key ceremony's root).
+  # LEDGER_DIR is set per job from the release branch's channel.
+  # The pinned root payloads are CAVE's own compiled-in roots (shipside-root.json for production,
+  # shipside-root-staging.json for staging), read from CAVE's default branch, never from the ledger
+  # or a release branch.
+  PINNED_ROOT_DIR: enclave/deploy
+
+jobs:
+  collect:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.issue.pull_request && contains(github.event.comment.body, 'shipside-sig/v1'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+      issues: read
+    outputs:
+      branch: ${{ steps.branch.outputs.branch }}
+      product: ${{ steps.info.outputs.product }}
+      channel: ${{ steps.info.outputs.channel }}
+      sequence: ${{ steps.info.outputs.sequence }}
+      published: ${{ steps.info.outputs.published }}
+      count: ${{ steps.collect.outputs.count }}
+      threshold: ${{ steps.collect.outputs.threshold }}
+      met: ${{ steps.collect.outputs.met }}
+      new: ${{ steps.collect.outputs.new }}
+      pr: ${{ steps.branch.outputs.pr }}
+    steps:
+      - name: Check out the vendored Shipside tooling and CAVE's pinned roots (default branch)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: cave-main
+          sparse-checkout: |
+            shipside
+            enclave/deploy
+          persist-credentials: false
+      - name: Use the vendored tooling
+        run: ln -s cave-main/shipside tooling
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Build the tooling
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          (cd ts && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+          (cd tools && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+      - name: Resolve the release branch and its pull request
+        id: branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PUSH_REF: ${{ github.ref_name }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = push ]; then
+            branch=$PUSH_REF
+          else
+            head_repo=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$ISSUE" --jq '.head.repo.full_name')
+            [ "$head_repo" = "$GITHUB_REPOSITORY" ] || { echo "PR from another repository: ignored"; exit 1; }
+            branch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$ISSUE" --jq '.head.ref')
+          fi
+          # Validates shipside/<product>/<channel>/<sequence>.
+          node tooling/tools/bin/shipside info --branch "$branch" > /dev/null
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json url --jq '.[0].url // ""')
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          case "$branch" in shipside/cave/production/*) echo "LEDGER_DIR=ledger-production" ;; *) echo "LEDGER_DIR=ledger" ;; esac >> "$GITHUB_ENV"
+      - name: Check out the release branch (data only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.branch.outputs.branch }}
+          path: ledger
+          persist-credentials: false
+      - name: Parsed release fields
+        id: info
+        env:
+          BRANCH: ${{ steps.branch.outputs.branch }}
+        run: node tooling/tools/bin/shipside info --branch "$BRANCH" --ledger "ledger/$LEDGER_DIR" | tee -a "$GITHUB_OUTPUT"
+      - name: Collect and verify signatures
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.branch.outputs.pr }}
+          P: ${{ steps.info.outputs.product }}
+          C: ${{ steps.info.outputs.channel }}
+          N: ${{ steps.info.outputs.sequence }}
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/comments.txt"
+          if [ -n "$PR" ]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/issues/${PR##*/}/comments" --jq '.[].body' > "$RUNNER_TEMP/comments.txt"
+          fi
+          node tooling/tools/bin/shipside collect --ledger "ledger/$LEDGER_DIR" --product "$P" --channel "$C" --sequence "$N" \
+            --comments "$RUNNER_TEMP/comments.txt" --json > "$RUNNER_TEMP/collect.json"
+          cat "$RUNNER_TEMP/collect.json"
+          new=$(cd ledger && git status --porcelain -- "$LEDGER_DIR/releases/$P/$C/$N/sigs" | sed -n 's|.*/sigs/\([0-9a-f]\{64\}\)\.json$|\1|p' | paste -sd, -)
+          {
+            echo "count=$(jq -r .count "$RUNNER_TEMP/collect.json")"
+            echo "threshold=$(jq -r .threshold "$RUNNER_TEMP/collect.json")"
+            echo "met=$(jq -r .met "$RUNNER_TEMP/collect.json")"
+            echo "new=$new"
+          } >> "$GITHUB_OUTPUT"
+      - name: Commit valid signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.branch.outputs.branch }}
+          P: ${{ steps.info.outputs.product }}
+          C: ${{ steps.info.outputs.channel }}
+          N: ${{ steps.info.outputs.sequence }}
+        working-directory: ledger
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain -- "$LEDGER_DIR/releases/$P/$C/$N/sigs")" ]; then echo "nothing new"; exit 0; fi
+          gh auth setup-git
+          git config user.name "shipside-release"
+          git config user.email "shipside-release@users.noreply.github.com"
+          git add -- "$LEDGER_DIR/releases/$P/$C/$N/sigs"
+          git commit -q -m "shipside: signatures for $P/$C/$N"
+          git push -q origin "HEAD:$BRANCH"
+
+  notify:
+    needs: collect
+    env:
+      LEDGER_DIR: ${{ needs.collect.outputs.channel == 'production' && 'ledger-production' || 'ledger' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the vendored Shipside tooling and CAVE's pinned roots (default branch)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: cave-main
+          sparse-checkout: |
+            shipside
+            enclave/deploy
+          persist-credentials: false
+      - name: Use the vendored tooling
+        run: ln -s cave-main/shipside tooling
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.collect.outputs.branch }}
+          path: ledger
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Build the tooling
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          (cd ts && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+          (cd tools && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+      - name: Signature and threshold notices with an independent check
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_NOTIFY_USERS: ${{ vars.SLACK_NOTIFY_USERS }}
+          SLACK_RELEASE_WEBHOOK: ${{ secrets.SLACK_RELEASE_WEBHOOK }}
+          P: ${{ needs.collect.outputs.product }}
+          C: ${{ needs.collect.outputs.channel }}
+          N: ${{ needs.collect.outputs.sequence }}
+          NEW: ${{ needs.collect.outputs.new }}
+          MET: ${{ needs.collect.outputs.met }}
+          PR: ${{ needs.collect.outputs.pr }}
+        run: |
+          set -euo pipefail
+          export SHIPSIDE_TRUSTED_ROOT="cave-main/$PINNED_ROOT_DIR/shipside-root$([ "$C" = production ] || printf %s -staging).json"
+          sel=(--ledger "ledger/$LEDGER_DIR" --product "$P" --channel "$C" --sequence "$N")
+          if [ -n "$NEW" ]; then node tooling/tools/bin/shipside bot signature "${sel[@]}" --new "$NEW" --pr "$PR"; fi
+          if [ "$MET" = true ] && [ -n "$NEW" ]; then node tooling/tools/bin/shipside bot threshold "${sel[@]}" --pr "$PR"; fi
+
+  publish:
+    needs: collect
+    if: needs.collect.outputs.met == 'true' && needs.collect.outputs.published != 'true'
+    uses: ./.github/workflows/publish.yml
+    with:
+      branch: ${{ needs.collect.outputs.branch }}
+    permissions:
+      contents: write
+      pull-requests: write
+    secrets:
+      SHIPSIDE_DEPLOY_TOKEN: ${{ secrets.SHIPSIDE_DEPLOY_TOKEN }}
+      SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+      SLACK_RELEASE_WEBHOOK: ${{ secrets.SLACK_RELEASE_WEBHOOK }}

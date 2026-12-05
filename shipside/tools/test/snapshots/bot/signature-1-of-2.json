@@ -1,0 +1,95 @@
+{
+  "text": "New signature on cave production #17: 1 of 2 holders signed. Independent check passed.",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": ":inbox_tray: New signature on cave production #17",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":large_green_square::white_large_square:  *1 of 2 holders signed.* 1 more holder needed. If you have not signed yet, the draft message has the steps."
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "From key `eeeeeeeeeeeeeeee`"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "fields": [
+        {
+          "type": "mrkdwn",
+          "text": "*Product*\n`cave`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Channel*\n`production`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Sequence*\n17"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Version*\n`1.4.0`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Release*\n`7f31745e72db`"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":white_check_mark: *Independent check passed.* The bot re-verified what exists so far. It is a second opinion only: it approves nothing."
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "signatures: 1 of 2 holders"
+        }
+      ]
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Open pull request",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/pull/42",
+          "action_id": "pr"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View run",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/actions/runs/123456",
+          "action_id": "run"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+[package]
+name = "shipside-verify-cli"
+description = "Command-line front end for the Shipside reference verifier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "shipside-verify"
+path = "src/main.rs"
+
+[dependencies]
+shipside-verify = { path = "../shipside-verify" }

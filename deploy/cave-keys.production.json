@@ -1,0 +1,45 @@
+{
+  "note": "Caller and capability public keys a production CAVE image must compile in, with the methods each caller key may sign (enclave/deploy/cave-keys.json names each key's service; the methods follow from cave_core::auth::SERVICE_METHODS). callers: one entry per service, the public key of its CAVE_CALLER_KEY secret (api: browser-api-v2, cloud-vault: aside-cloud-vault-v2, cloud-agent: browser-cloud-agent-v2). capabilityKeys: the Aside API's CAVE_CAPABILITY_KEY. The private halves live only in Aside's secret store (generated 2026-12-04).",
+  "callers": [
+    {
+      "service": "api",
+      "public": "58e13b696ac539a097f302e59421b71ab219c74aeaf259284f8ec0b328f97179",
+      "methods": [
+        "challenge",
+        "grant",
+        "revoke",
+        "pin",
+        "reset",
+        "approve",
+        "readLog",
+        "passwordRecovery",
+        "sealCookies",
+        "connectorConnect",
+        "connectorForward"
+      ]
+    },
+    {
+      "service": "cloud-vault",
+      "public": "71cc1fc6dcd9cf7b24e4fb97dbae01e50a82dfcf50db1232e47aa92655232615",
+      "methods": [
+        "overview",
+        "reveal",
+        "totp",
+        "passkeySign",
+        "secretFetch"
+      ]
+    },
+    {
+      "service": "cloud-agent",
+      "public": "846ed7a295bba52ad6e7fdbb5eb500acef8a710b7431be8b6e71e30956476f64",
+      "methods": [
+        "cookies",
+        "sealCookies",
+        "profileKey"
+      ]
+    }
+  ],
+  "capabilityKeys": [
+    "275cdbb3af26e3b08be9c2b523b1da0fb5483bc63b3c82e43a01c0b36de1fd4b"
+  ]
+}

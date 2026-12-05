@@ -1,0 +1,50 @@
+[package]
+name = "cave"
+description = "CAVE runtime (Confidential And Verifiable Enclave, Aside Vault): HTTP over TCP (dev) or vsock (Nitro), S3, KMS with recipient attestation, NSM, egress."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "cave"
+path = "src/main.rs"
+
+[features]
+# Staging enclave: compiles in the Shipside staging (dev) root and verifies channel `staging`. Never deployed as
+# production; a production build refuses any root with dev keys.
+staging = []
+
+[dependencies]
+cave-core = { path = "../cave-core" }
+shipside-verify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+p256.workspace = true
+p384.workspace = true
+chacha20poly1305.workspace = true
+ciborium.workspace = true
+zeroize.workspace = true
+rand_core.workspace = true
+async-trait.workspace = true
+tokio = { workspace = true }
+hyper = { version = "1", default-features = false, features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+rsa = "0.9"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+md-5 = "0.10"
+url.workspace = true
+base64.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio-vsock = "0.7.3"
+aws-nitro-enclaves-nsm-api = "0.4"
+serde_bytes = "0.11"

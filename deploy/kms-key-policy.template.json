@@ -1,0 +1,32 @@
+{
+  "Version": "2012-10-17",
+  "Id": "aside-vault-release-v1",
+  "Statement": [
+    {
+      "Sid": "EnclaveOnly",
+      "Effect": "Allow",
+      "Principal": { "AWS": "${PARENT_ROLE_ARN}" },
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+      "Resource": "*",
+      "Condition": { "StringEqualsIgnoreCase": { "kms:RecipientAttestation:ImageSha384": "${PCR0}" } }
+    },
+    {
+      "Sid": "ReadMetadata",
+      "Effect": "Allow",
+      "Principal": { "AWS": ["${PARENT_ROLE_ARN}", "${DEPLOY_ROLE_ARN}", "${DEPLOYER_ARN}"] },
+      "Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:ListGrants"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "SecurityAdminsMayDenyService",
+      "Effect": "Allow",
+      "Principal": { "AWS": "*" },
+      "Action": ["kms:ScheduleKeyDeletion", "kms:DescribeKey", "kms:GetKeyPolicy"],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "aws:PrincipalAccount": "${ACCOUNT_ID}" },
+        "ArnLike": { "aws:PrincipalArn": "arn:aws:iam::${ACCOUNT_ID}:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_SecurityAdmins_*" }
+      }
+    }
+  ]
+}

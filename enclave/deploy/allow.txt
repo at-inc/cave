@@ -1,0 +1,21 @@
+# cave-parent egress allowlist: exact host:port, one per line, no wildcards.
+# The enclave dials vsock port 8000, sends "host:port\n", and the parent connects only to these.
+# TLS runs end to end inside the enclave; the parent never sees plaintext.
+
+# AWS: KMS unseal, sealed store and log buckets, instance metadata (credentials for KMS calls)
+kms.us-east-1.amazonaws.com:443
+s3.us-east-1.amazonaws.com:443
+aside-vault-log-617255150927.s3.us-east-1.amazonaws.com:443
+aside-vault-sealed-617255150927.s3.us-east-1.amazonaws.com:443
+169.254.169.254:80
+
+# Release chain: Rekor inclusion checks
+rekor.sigstore.dev:443
+
+# Connectors (compiled-in provider hosts, see spec section 7)
+oauth2.googleapis.com:443
+gmail.googleapis.com:443
+www.googleapis.com:443
+slack.com:443
+login.microsoftonline.com:443
+graph.microsoft.com:443

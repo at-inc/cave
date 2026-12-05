@@ -1,0 +1,37 @@
+{
+  "statement": {
+    "v": 1,
+    "kind": "release",
+    "version": 2,
+    "pcr0": "924da53593fa2c7fa1fd30350946e3236f24f20401865c72e1dbc71f8a3b0a81786ac0383066e2e539714cc23aa57c86",
+    "pcr1": "3b4a7e1b5f13c5a1000b3ed32ef8995ee13e9876329f9bc72650b918329ef9cf4e2e4d1e1e37375dab0ba56ba0974d03",
+    "pcr2": "bb56a89ad11c66bf3965eb057329f30a924a4d4d0d3ad67783924965bf39462100b8baf3e095f6e637b3dec1e75659de",
+    "gitCommit": "bb9512135c0d164860539500806327713530682d",
+    "predecessors": []
+  },
+  "sigs": [
+    {
+      "signer": "dev-chanhee",
+      "sig": "MEUCIQCs2_tytzBmBPkgrxLzIXbGyBjhr6gkYsLHZiJSm7CudgIgLgcCJjlFbzWa1Fby1g-tCo8ELM-SMqt2pZ9AoaP8kIU"
+    },
+    {
+      "signer": "dev-jun",
+      "sig": "MEUCIQCsdl5qBvNU2SZMNBI2dls2yUAqEE5u9Qaw-7DbguKgXAIgffx8vkdDDfpDdS0ufhkbV3X0lY8D6JYG9qeL4BSBjg8"
+    }
+  ],
+  "rekor": {
+    "logIndex": 5,
+    "body": "eyJhcGlWZXJzaW9uIjoiMC4wLjEiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJkYXRhIjp7Imhhc2giOnsiYWxnb3JpdGhtIjoic2hhMjU2IiwidmFsdWUiOiIyNTliMWRmODA0Nzk2ZDNjZWZlMjNhNGM5NWM0OTMwM2JhMTIzN2YzZTYyOWI1OGMxYWRlMzdmMmI4MjE4MmMxIn19LCJzaWduYXR1cmUiOnsiY29udGVudCI6Ik1FVUNJUUNzMi90eXR6Qm1CUGtncnhMeklYYkd5QmpocjZna1lzTEhaaUpTbTdDdWRnSWdMZ2NDSmpsRmJ6V2ExRmJ5MWcrdENvOEVMTStTTXF0MnBaOUFvYVA4a0lVPSIsInB1YmxpY0tleSI6eyJjb250ZW50IjoiTFMwdExTMUNSVWRKVGlCUVZVSk1TVU1nUzBWWkxTMHRMUzBLVFVacmQwVjNXVWhMYjFwSmVtb3dRMEZSV1VsTGIxcEplbW93UkVGUlkwUlJaMEZGVjJ4NmVsUnZkRTgzWTJaa1EyOW5WV0ZvYWtrelZqQmxNbUozVVFwdk1Vd3hWblpJWXpRNGIyVXlibHAyVUd0V2VEQlNhakE0U3pSUGMzSjJRMDF4TUhkM1NrUmpZakZDWnpWdmIxVlVWVkZuYUZaWldVMUJQVDBLTFMwdExTMUZUa1FnVUZWQ1RFbERJRXRGV1MwdExTMHRDZz09In19fX0=",
+    "inclusionProof": {
+      "logIndex": 5,
+      "treeSize": 7,
+      "rootHash": "0f7fe91bb68ea3c9eae2d5136f3bd157f70168cc87f0b129056ea7e8c1d78055",
+      "hashes": [
+        "5d06962130bf08829b123fcd5c2c3cde2dc8368a751014a5ad02ab5942cded98",
+        "a4904036e3d13950a04684db881c9e05ece2486ef4d4937d6ad1d887ee9c5f5a",
+        "a7cda9d6fbcce99a553326e68bd34e66e333e44643f07dde12695ee7db3b37db"
+      ],
+      "checkpoint": "aside-dev-rekor - 0\n7\nD3/pG7aOo8nq4tUTbzvRV/cBaMyH8LEpBW6n6MHXgFU=\n\n— aside-dev-rekor aoFeqTBFAiEA9M1evjYpa2H+uXQ5uG/23fkWtpV+c6XJuB1ED5rJHhsCIHTvweoR1XEMMFwFChfD4+W/++UVWa7usphwtjxgn4vF\n"
+    }
+  }
+}

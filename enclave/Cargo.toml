@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = ["crates/cave-core", "crates/cave-parent", "crates/cave", "crates/shipside-verify"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+base64 = "0.22"
+sha2 = "0.10"
+sha1 = "0.10"
+hmac = "0.12"
+hkdf = "0.12"
+ed25519-dalek = { version = "2.1", features = ["rand_core", "zeroize"] }
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+crypto_box = { version = "0.9", features = ["seal", "std"] }
+chacha20poly1305 = "0.10"
+hpke = { version = "0.12", default-features = false, features = ["x25519", "alloc"] }
+opaque-ke = { version = "4.0", default-features = false, features = ["ristretto255", "std"] }
+p384 = { version = "0.13", features = ["ecdsa", "pem"] }
+p256 = { version = "0.13", features = ["ecdsa", "pem"] }
+ecdsa = { version = "0.16", features = ["der", "verifying", "signing"] }
+x509-cert = { version = "0.2", default-features = false }
+der = "0.7"
+ciborium = "0.2"
+url = "2"
+zeroize = { version = "1", features = ["derive"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+async-trait = "0.1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+# Vendored from at-inc/shipside at 0e8ac2a (crates/shipside-verify/VENDORED.md); a path dependency, so the offline EIF
+# build needs no git or network access for it.
+shipside-verify = { path = "crates/shipside-verify" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+incremental = false

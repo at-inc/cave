@@ -1,0 +1,164 @@
+{
+  "text": "cave staging #11 (0.11.0) is ready for your signature. Independent check passed.",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": ":writing_hand: cave staging #11 is ready for your signature",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "This release needs 2 holders to sign (two keys of one person count once). Review the changes, then sign on your Mac or iPhone."
+      }
+    },
+    {
+      "type": "section",
+      "fields": [
+        {
+          "type": "mrkdwn",
+          "text": "*Product*\n`cave`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Channel*\n`staging`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Sequence*\n11"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Version*\n`0.11.0`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Release*\n`7f31745e72db`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Commits*\n<https://github.com/at-inc/cave/compare/2222222222222222222222222222222222222222...1111111111111111111111111111111111111111|2222222...1111111>"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Floor*\n12"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*Signatures*\n0 of 2 holders"
+        }
+      ]
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "Release id `7f31745e72db48ce73060407cdc150afb4a41302070f6e718aa85089621b5fa2`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "Builder `github:at-inc/shipside/.github/workflows/build.yml@3333333333333333333333333333333333333333`"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "Built on `ubuntu-24.04-arm` (GitHub-hosted) in docker mode (network on; relies on hash-pinned inputs)."
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*Artifacts*\n• `cave.eif`: 412345678 bytes, sha256 `abababababababab`\n• `build-manifest.json`: 512 bytes, sha256 `cdcdcdcdcdcdcdcd`"
+      }
+    },
+    {
+      "type": "divider"
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":white_check_mark: *Independent check passed.* The bot re-verified what exists so far. It is a second opinion only: it approves nothing."
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "signatures: 0 of 2 holders"
+        }
+      ]
+    },
+    {
+      "type": "divider"
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*Sign on your Mac*\n```\ngit fetch origin shipside/cave/staging/11 &amp;&amp; git switch shipside/cave/staging/11\nshipside-signer sign --ledger ./ledger --product cave --channel staging --sequence 11 --release 7f31745e72db48ce73060407cdc150afb4a41302070f6e718aa85089621b5fa2 --label &lt;your dev key label&gt; --devlog ./ledger/devlog\n```\nThen push `sigs/` to `shipside/cave/staging/11`, or paste the printed `shipside-sig/v1` line as a comment on the PR."
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": ":iphone: On iPhone, tap *Review on iPhone*, or open `shipside://review?ledger=https%3A%2F%2Fgithub.com%2Fat-inc%2Fcave&amp;product=cave&amp;channel=staging&amp;sequence=11&amp;release=7f31745e72db48ce73060407cdc150afb4a41302070f6e718aa85089621b5fa2`"
+        }
+      ]
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Open pull request",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/pull/42",
+          "action_id": "pr",
+          "style": "primary"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "View run",
+            "emoji": true
+          },
+          "url": "https://github.com/at-inc/cave/actions/runs/123456",
+          "action_id": "run"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Review on iPhone",
+            "emoji": true
+          },
+          "url": "shipside://review?ledger=https%3A%2F%2Fgithub.com%2Fat-inc%2Fcave&product=cave&channel=staging&sequence=11&release=7f31745e72db48ce73060407cdc150afb4a41302070f6e718aa85089621b5fa2",
+          "action_id": "ios"
+        }
+      ]
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "Everything here is a hint. Your signer shows only what it parsed and verified itself: go by what it shows."
+        }
+      ]
+    }
+  ]
+}

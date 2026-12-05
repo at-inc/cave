@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1
+# Pinned nitro-cli for building EIFs off-instance. The EIF's PCR0/PCR1 depend on the kernel,
+# init and nsm.ko blobs shipped in aws-nitro-enclaves-cli-devel, so the package versions and
+# the repo snapshot (releasever) are pinned along with the base image.
+#
+# amazonlinux:2023 (2023.12.20261120), linux/arm64 manifest
+# (index sha256:edd3297df7d444ab9a7896b763d5305d4bab57d2fb3943e831c1713b97d32d9d).
+FROM amazonlinux:2023@sha256:0b351e142de84cbc34b918e072a7faaca3b1d3d100393d1743be1612985e1c5f
+ARG AL_RELEASEVER=2023.12.20261120
+ARG NITRO_CLI_VERSION=1.5.3-0.amzn2023
+RUN dnf -y --releasever=${AL_RELEASEVER} install \
+      aws-nitro-enclaves-cli-${NITRO_CLI_VERSION} \
+      aws-nitro-enclaves-cli-devel-${NITRO_CLI_VERSION} \
+ && dnf clean all \
+ && mkdir -p /var/log/nitro_enclaves /artifacts
+ENV NITRO_CLI_ARTIFACTS=/artifacts
+ENTRYPOINT ["nitro-cli"]

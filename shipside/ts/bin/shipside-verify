@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+// shipside-verify --bundle F --trusted-root F --product P --channel C [--now N]
+//                 [--root-version N --targets-version N --floor N]
+// Prints one JSON line and exits 0 (verified) or 1 (rejected); 2 on usage or I/O errors.
+// Uses only dynamic import() so it runs whether Node treats this extensionless file as
+// CommonJS or as an ES module.
+'use strict';
+
+const USAGE =
+  'usage: shipside-verify --bundle F --trusted-root F --product P --channel C [--now N] ' +
+  '[--root-version N --targets-version N --floor N]';
+
+function usage(msg) {
+  process.stderr.write((msg ? msg + '\n' : '') + USAGE + '\n');
+  process.exit(2);
+}
+
+function parseArgs(argv) {
+  const known = ['bundle', 'trusted-root', 'product', 'channel', 'now', 'root-version', 'targets-version', 'floor'];
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '-h' || a === '--help') usage();
+    let name;
+    let value;
+    if (a.startsWith('--') && a.includes('=')) {
+      name = a.slice(2, a.indexOf('='));
+      value = a.slice(a.indexOf('=') + 1);
+    } else if (a.startsWith('--')) {
+      name = a.slice(2);
+      value = argv[++i];
+    } else {
+      usage('unexpected argument: ' + a);
+    }
+    if (!known.includes(name)) usage('unknown flag: --' + name);
+    if (value === undefined) usage('missing value for --' + name);
+    if (Object.prototype.hasOwnProperty.call(out, name)) usage('repeated flag: --' + name);
+    out[name] = value;
+  }
+  for (const req of ['bundle', 'trusted-root', 'product', 'channel']) {
+    if (out[req] === undefined) usage('missing --' + req);
+  }
+  return out;
+}
+
+function int(args, name, dflt) {
+  const v = args[name];
+  if (v === undefined) return dflt;
+  if (!/^(0|[1-9][0-9]*)$/.test(v) || !Number.isSafeInteger(Number(v))) usage('--' + name + ' must be a non-negative integer');
+  return Number(v);
+}
+
+Promise.all([import('node:fs'), import('node:path'), import('node:url')]).then(async ([fs, path, url]) => {
+  const args = parseArgs(process.argv.slice(2));
+  // Locate dist/ next to this script (works through npm's bin symlinks).
+  const here = path.dirname(fs.realpathSync(process.argv[1]));
+  const lib = await import(url.pathToFileURL(path.join(here, '..', 'dist', 'index.js')).href);
+  let bundle;
+  let trustedRoot;
+  try {
+    bundle = new Uint8Array(fs.readFileSync(args['bundle']));
+    trustedRoot = new Uint8Array(fs.readFileSync(args['trusted-root']));
+  } catch (e) {
+    process.stderr.write('shipside-verify: ' + (e && e.message ? e.message : String(e)) + '\n');
+    process.exit(2);
+  }
+  const now = int(args, 'now', Math.floor(Date.now() / 1000));
+  const state = {
+    rootVersion: int(args, 'root-version', 0),
+    targetsVersion: int(args, 'targets-version', 0),
+    floor: int(args, 'floor', 0),
+  };
+  const r = lib.verifyBundle(bundle, { trustedRoot, state, now, product: args['product'], channel: args['channel'] });
+  if (r.ok) {
+    const s = r.value.newState;
+    process.stdout.write(
+      JSON.stringify({
+        ok: true,
+        releaseId: r.value.releaseId,
+        sequence: r.value.statement.sequence,
+        newState: { rootVersion: s.rootVersion, targetsVersion: s.targetsVersion, floor: s.floor },
+      }) + '\n',
+    );
+    process.exit(0);
+  }
+  process.stdout.write(JSON.stringify({ ok: false, error: r.error }) + '\n');
+  process.exit(1);
+});

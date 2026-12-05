@@ -1,0 +1,64 @@
+# syntax=docker/dockerfile:1
+# Reproducible enclave image for CAVE, the Aside Vault enclave (aarch64, AWS Graviton Nitro Enclaves).
+#
+# Build through build-eif.sh, which pins BuildKit, sets SOURCE_DATE_EPOCH and rewrites layer
+# timestamps. Every base image is pinned by digest (the linux/arm64 manifest).
+#
+# Targets:
+#   enclave   FROM scratch, only /cave; nitro-cli turns this into the EIF.
+#   artifacts FROM scratch, /cave (the enclave binary, for hashing) and /cave-parent.
+#
+# BIN picks which workspace binary becomes /cave (default cave). BIN=cave-parent
+# exists only to prove the pipeline before cave compiles; that image does not boot.
+
+# rust:1.99.0-alpine3.24, linux/arm64 manifest
+# (index sha256:0cce0a5e0e8ba67b455257a3a02a1d99005f382748789d6464460028810f1627).
+# Host triple is aarch64-unknown-linux-musl; musl-dev and gcc are in the image, nothing is apk-installed.
+FROM rust:1.99.0-alpine3.24@sha256:484dce463db97ee3b9c3dbeb82ac48408091573ec2da1ce9ccd84c823642779a AS src
+ARG SOURCE_DATE_EPOCH
+ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} \
+    CARGO_HOME=/usr/local/cargo \
+    CARGO_INCREMENTAL=0 \
+    CARGO_NET_RETRY=5 \
+    CARGO_TERM_COLOR=never \
+    TZ=UTC \
+    LC_ALL=C
+WORKDIR /src
+COPY . /src
+# Crates are verified against Cargo.lock checksums; the build itself then runs offline.
+RUN cargo fetch --locked --target aarch64-unknown-linux-musl
+
+FROM src AS build
+ARG BIN=cave
+ARG SOURCE_DATE_EPOCH
+# PROFILE=staging compiles in the Shipside staging (dev) root, deploy/shipside-root-staging.json (never production);
+# production compiles in deploy/shipside-root.json and the caller/capability keys of deploy/cave-keys.json (staging:
+# the public dev keys). VAULT_RELEASE_VERSION is compiled in (the bundle's sequence).
+ARG FEATURES=
+ARG VAULT_RELEASE_VERSION=1
+ENV VAULT_RELEASE_VERSION=${VAULT_RELEASE_VERSION}
+# Explicit --target keeps RUSTFLAGS off build scripts and proc macros (host artifacts).
+# Path remaps make panic locations independent of CARGO_HOME / RUSTUP_HOME / HOME. The source
+# already lives at /src (WORKDIR), so the $PWD=/src remap is the identity and is omitted.
+ENV RUSTFLAGS="-C target-feature=+crt-static -C codegen-units=1 -C strip=symbols --remap-path-prefix=/usr/local/cargo=/cargo --remap-path-prefix=/usr/local/rustup=/rustup --remap-path-prefix=/root=/build"
+RUN cargo build --offline --release --locked --target aarch64-unknown-linux-musl -p "${BIN}" --bin "${BIN}" ${FEATURES:+--features "$FEATURES"} \
+ && mkdir -p /out \
+ && cp "target/aarch64-unknown-linux-musl/release/${BIN}" /out/cave \
+ && touch -d "@${SOURCE_DATE_EPOCH}" /out/cave
+
+# cave-parent is built on its own so its dependencies never unify features into the enclave binary.
+FROM src AS build-parent
+ARG SOURCE_DATE_EPOCH
+ENV RUSTFLAGS="-C target-feature=+crt-static -C codegen-units=1 -C strip=symbols --remap-path-prefix=/usr/local/cargo=/cargo --remap-path-prefix=/usr/local/rustup=/rustup --remap-path-prefix=/root=/build"
+RUN cargo build --offline --release --locked --target aarch64-unknown-linux-musl -p cave-parent --bin cave-parent \
+ && mkdir -p /out \
+ && cp target/aarch64-unknown-linux-musl/release/cave-parent /out/cave-parent \
+ && touch -d "@${SOURCE_DATE_EPOCH}" /out/cave-parent
+
+FROM scratch AS artifacts
+COPY --from=build --chmod=0555 /out/cave /cave
+COPY --from=build-parent --chmod=0555 /out/cave-parent /cave-parent
+
+FROM scratch AS enclave
+COPY --from=build --chmod=0555 /out/cave /cave
+ENTRYPOINT ["/cave", "--mode", "nitro"]
