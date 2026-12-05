@@ -1,7 +1,8 @@
-# CAVE copy of Shipside's template (at-inc/shipside@a826b96b0e3cf6da4cd3fa38823bbd1971538690, .github/workflows/collect.yml).
-# Changes from the template: LEDGER_DIR is ledger/ (staging) or ledger-production/ (production), by channel;
-# the tooling is the vendored copy in shipside/ (at the pinned
-# commit) and the pinned root is CAVE's compiled-in root for the channel, both from this repository's default branch;
+# CAVE copy of Shipside's template (at-inc/shipside@4b84a0d17a284659d88196b9d38456d428c5ed8f, .github/workflows/collect.yml).
+# Changes from the template: staging only (LEDGER_DIR is ledger/, branches shipside/cave/staging/<sequence>);
+# production releases are signed, collected and published in the production ledger repository at-inc/shipside-ledger
+# (its workflows are release/ledger-workflows/ in at-inc/kms). The tooling is the vendored copy in shipside/ (at the
+# pinned commit) and the pinned root is CAVE's compiled-in staging root, both from this repository's default branch;
 # the deploy hook targets this repository with its own token (repository_dispatch, which GITHUB_TOKEN may trigger).
 # Collects signatures for a drafted release (spec/FORMAT.md §3, DESIGN D8).
 #   push to shipside/** touching sigs/:   a signer pushed a sigs/<keyid>.json file
@@ -16,7 +17,7 @@ name: shipside-collect
 
 on:
   push:
-    branches: ['shipside/**']
+    branches: ['shipside/cave/staging/**']
     paths: ['**/sigs/*.json']
   issue_comment:
     types: [created]
@@ -28,13 +29,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # One ledger per channel, because each has its own root chain (FORMAT §8.1): ledger/ for staging (dev root),
-  # ledger-production/ for production (the key ceremony's root).
-  # LEDGER_DIR is set per job from the release branch's channel.
-  # The pinned root payloads are CAVE's own compiled-in roots (shipside-root.json for production,
-  # shipside-root-staging.json for staging), read from CAVE's default branch, never from the ledger
-  # or a release branch.
-  PINNED_ROOT_DIR: enclave/deploy
+  # The staging ledger (dev root). Production has its own root chain (FORMAT §8.1) in at-inc/shipside-ledger.
+  LEDGER_DIR: ledger
+  # The pinned root payload is CAVE's own compiled-in staging root, read from CAVE's default branch, never from the
+  # ledger or a release branch.
+  PINNED_ROOT: enclave/deploy/shipside-root-staging.json
 
 jobs:
   collect:
@@ -97,10 +96,10 @@ jobs:
           fi
           # Validates shipside/<product>/<channel>/<sequence>.
           node tooling/tools/bin/shipside info --branch "$branch" > /dev/null
+          case "$branch" in shipside/cave/staging/*) ;; *) echo "::error::$branch is not a CAVE staging release (production lives in at-inc/shipside-ledger)"; exit 1 ;; esac
           pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json url --jq '.[0].url // ""')
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
-          case "$branch" in shipside/cave/production/*) echo "LEDGER_DIR=ledger-production" ;; *) echo "LEDGER_DIR=ledger" ;; esac >> "$GITHUB_ENV"
       - name: Check out the release branch (data only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,8 +155,6 @@ jobs:
 
   notify:
     needs: collect
-    env:
-      LEDGER_DIR: ${{ needs.collect.outputs.channel == 'production' && 'ledger-production' || 'ledger' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -201,7 +198,7 @@ jobs:
           PR: ${{ needs.collect.outputs.pr }}
         run: |
           set -euo pipefail
-          export SHIPSIDE_TRUSTED_ROOT="cave-main/$PINNED_ROOT_DIR/shipside-root$([ "$C" = production ] || printf %s -staging).json"
+          export SHIPSIDE_TRUSTED_ROOT="cave-main/$PINNED_ROOT"
           sel=(--ledger "ledger/$LEDGER_DIR" --product "$P" --channel "$C" --sequence "$N")
           if [ -n "$NEW" ]; then node tooling/tools/bin/shipside bot signature "${sel[@]}" --new "$NEW" --pr "$PR"; fi
           if [ "$MET" = true ] && [ -n "$NEW" ]; then node tooling/tools/bin/shipside bot threshold "${sel[@]}" --pr "$PR"; fi

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # deploy.sh <channel> <sequence>   (channel: production | staging)
-# Ships a CAVE release that Shipside published: <ledger>/releases/cave/<channel>/<sequence>/bundle.json (ledger/ for
-# staging, ledger-production/ for production), assembled by
+# Ships a CAVE release that Shipside published: <ledger>/releases/cave/<channel>/<sequence>/bundle.json (ledger/ here
+# for staging, $PRODUCTION_LEDGER, a checkout of at-inc/shipside-ledger, for production), assembled by
 # Shipside's publish workflow once 2 of 3 signers signed (at-inc/shipside spec/FORMAT.md; signing, Rekor and the
-# bundle are Shipside's, not this script's).
+# bundle are Shipside's, not this script's). The deployed release.json goes next to the staging bundle, and to
+# deployments/production/<sequence>/release.json here for production.
 # Steps: verify the bundle with the enclave's own verifier (`cave --example verify-bundle`, same compiled-in root,
 # product and channel), check the built artifacts against the statement and their PCRs against custom.nitro, rebuild
 # and compare (always for production), per-release KMS key from the fixed E1 template, write-once upload, restart
@@ -12,6 +13,7 @@
 # images do not compile in (E_TARGETS_SIGNATURES), production always rebuilds, and a PCR0 ever deployed as staging
 # is refused.
 # Env:
+#   PRODUCTION_LEDGER=<dir>, a checkout of at-inc/shipside-ledger (production only; the bundle is verified here anyway).
 #   ARTIFACTS=<dir> with cave.eif and cave-parent from the builder run the statement attests (default enclave/out).
 #   GENESIS=1 for the first release of a channel.
 #   PREDECESSOR_INSTANCE=<id> for a successor (E2 key forwarding): a parent still running the predecessor. Every
@@ -40,17 +42,24 @@ if [ "$channel" = production ]; then px=aside-vault-production; instance_stack=v
 : "${RELEASES_BUCKET:=$px-releases-$ACCOUNT_ID}"
 : "${STAGING_RELEASES_BUCKET:=aside-vault-releases-$ACCOUNT_ID}"
 export AWS_REGION AWS_DEFAULT_REGION=$AWS_REGION
-# One ledger per channel (each has its own root chain): ledger/ for staging, ledger-production/ for production.
-ledger=$([ "$channel" = production ] && echo ledger-production || echo ledger)
-dir="$ledger/releases/cave/$channel/$sequence"
-bundle="$dir/bundle.json"
+# One ledger per channel (each has its own root chain): ledger/ here for staging, at-inc/shipside-ledger for production.
+if [ "$channel" = production ]; then
+  ledger=${PRODUCTION_LEDGER:?deploy.sh: PRODUCTION_LEDGER must name a checkout of at-inc/shipside-ledger}
+  record="deployments/production/$sequence"
+else
+  ledger=ledger
+  record="ledger/releases/cave/$channel/$sequence"
+fi
+bundle="$ledger/releases/cave/$channel/$sequence/bundle.json"
 [ -f "$bundle" ] || { echo "deploy.sh: $bundle missing (Shipside publishes it at the threshold)" >&2; exit 1; }
+# Absolute, because the steps below change directory and may check out another commit here.
+bundle="$(cd "$(dirname "$bundle")" && pwd)/bundle.json"
 work=$(mktemp -d)
 trap 'rm -rf "$work"; git worktree prune' EXIT
 
 # 1. The bundle, verified exactly as the enclave will verify it at boot.
 # shellcheck disable=SC2086
-(cd enclave && cargo run -q --release --locked -p cave $features --example verify-bundle -- "../$bundle") > "$work/verified.json" \
+(cd enclave && cargo run -q --release --locked -p cave $features --example verify-bundle -- "$bundle") > "$work/verified.json" \
   || { echo "deploy.sh: bundle refused: $(cat "$work/verified.json")" >&2; exit 1; }
 v() { jq -r "$1" "$work/verified.json"; }
 [ "$(v .ok)" = true ] && [ "$(v .channel)" = "$channel" ] && [ "$(v .sequence)" = "$sequence" ] \
@@ -200,5 +209,6 @@ if [ -n "${PREDECESSOR_INSTANCE:-}" ]; then
 else
   run_on --targets "Key=tag:aside:stack,Values=$instance_stack" default
 fi
-cp "$work/release.json" "$dir/release.json"
+mkdir -p "$record"
+cp "$work/release.json" "$record/release.json"
 echo "deployed $name release $release_id pcr0 $pcr0 key $key"

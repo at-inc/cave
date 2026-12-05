@@ -1,12 +1,16 @@
 # CAVE release: build with Shipside's approved reusable builder, draft the statement, open it for the signers.
-# Copy of Shipside's template (at-inc/shipside@a826b96b0e3cf6da4cd3fa38823bbd1971538690, .github/workflows/release.yml). Changes from the template:
+# Copy of Shipside's template (at-inc/shipside@4b84a0d17a284659d88196b9d38456d428c5ed8f, .github/workflows/release.yml). Changes from the template:
 #   - product is cave; channel and sequence come from the committed cave-release.json, because the build compiles
 #     both into the image (they move the PCRs) and the builder runs tools/build.sh with no arguments;
 #   - the builder is at-inc/shipside/.github/workflows/build.yml@<pinned commit> on ubuntu-24.04-arm in docker
 #     mode (buildx, nitro-cli in docker, cargo fetch --locked), the mode targets approves for cave;
 #   - the statement's custom.nitro comes from the build's custom.json (FORMAT Appendix A.1);
 #   - the tooling is the vendored copy in shipside/ (at the pinned commit), and the pinned root is CAVE's compiled-in
-#     root for the channel, both from this repository's default branch.
+#     root for the channel, both from this repository's default branch;
+#   - staging drafts into ledger/ in this repository; production drafts into the production ledger repository
+#     at-inc/shipside-ledger (its root is the ledger), where the release branch, the signatures, collect and publish
+#     live. Pushing there needs the secret SHIPSIDE_LEDGER_TOKEN (fine-grained, contents and pull requests write on
+#     at-inc/shipside-ledger only).
 # Production signers rebuild before signing (targets policy, FORMAT §5.4): docker mode is not trusted alone.
 name: shipside-release
 
@@ -21,8 +25,10 @@ on:
 permissions: {}
 
 env:
-  # One ledger per channel, because each has its own root chain (FORMAT §8.1): ledger/ for staging (dev root),
-  # ledger-production/ for production (the key ceremony's root). LEDGER_DIR is set per job from cave-release.json's channel.
+  # One ledger per channel, because each has its own root chain (FORMAT §8.1): ledger/ here for staging (dev root),
+  # the repository at-inc/shipside-ledger for production (the key ceremony's root, at its top level).
+  # LEDGER_DIR is set per job from cave-release.json's channel.
+  PRODUCTION_LEDGER_REPO: at-inc/shipside-ledger
   INPUTS_FILE: shipside.inputs.json
   # The pinned root payloads are CAVE's own compiled-in roots (shipside-root.json for production,
   # shipside-root-staging.json for staging), read from CAVE's default branch, never from the ledger
@@ -31,7 +37,7 @@ env:
 
 jobs:
   build:
-    uses: at-inc/shipside/.github/workflows/build.yml@a826b96b0e3cf6da4cd3fa38823bbd1971538690
+    uses: at-inc/shipside/.github/workflows/build.yml@4b84a0d17a284659d88196b9d38456d428c5ed8f
     with:
       config: shipside.inputs.json
       runner: ubuntu-24.04-arm
@@ -55,10 +61,33 @@ jobs:
       release_id: ${{ steps.info.outputs.release_id }}
       branch: ${{ steps.pr.outputs.branch }}
       pr: ${{ steps.pr.outputs.url }}
+      ledger_repo: ${{ steps.channel.outputs.ledger_repo }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pick the ledger for the channel
+        id: channel
+        run: |
+          set -euo pipefail
+          CHANNEL=$(jq -r .channel cave-release.json)
+          SEQUENCE=$(jq -r .sequence cave-release.json)
+          [[ "$CHANNEL" =~ ^(production|staging)$ ]] && [[ "$SEQUENCE" =~ ^[1-9][0-9]*$ ]] || { echo "::error::bad cave-release.json"; exit 1; }
+          if [ "$CHANNEL" = production ]; then
+            # REPO_DIR is the git checkout the release branch is pushed from; LEDGER_DIR is the ledger inside it.
+            repo=$PRODUCTION_LEDGER_REPO; REPO_DIR=shipside-ledger; LEDGER_DIR=shipside-ledger
+          else
+            repo=$GITHUB_REPOSITORY; REPO_DIR=.; LEDGER_DIR=ledger
+          fi
+          { echo "CHANNEL=$CHANNEL"; echo "SEQUENCE=$SEQUENCE"; echo "REPO_DIR=$REPO_DIR"; echo "LEDGER_DIR=$LEDGER_DIR"; } >> "$GITHUB_ENV"
+          { echo "channel=$CHANNEL"; echo "ledger_repo=$repo"; } >> "$GITHUB_OUTPUT"
+      - name: Check out the production ledger (default branch)
+        if: steps.channel.outputs.channel == 'production'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.PRODUCTION_LEDGER_REPO }}
+          path: shipside-ledger
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -100,17 +129,12 @@ jobs:
           VERSION: ${{ inputs.version }}
           DIGESTS: ${{ needs.build.outputs.digests }}
           # The 40-hex commit pinned in the build job's `uses:` line.
-          BUILDER_COMMIT: a826b96b0e3cf6da4cd3fa38823bbd1971538690
+          BUILDER_COMMIT: 4b84a0d17a284659d88196b9d38456d428c5ed8f
           SOURCE_REPO: ${{ github.server_url }}/${{ github.repository }}
           SOURCE_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           printf '%s' "$DIGESTS" > "$RUNNER_TEMP/digests.json"
-          CHANNEL=$(jq -r .channel cave-release.json)
-          SEQUENCE=$(jq -r .sequence cave-release.json)
-          echo "CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
-          LEDGER_DIR=$([ "$CHANNEL" = production ] && echo ledger-production || echo ledger)
-          echo "LEDGER_DIR=$LEDGER_DIR" >> "$GITHUB_ENV"
           node tooling/tools/bin/shipside draft --ledger "$LEDGER_DIR" \
             --product "$PRODUCT" --channel "$CHANNEL" --version "$VERSION" --sequence "$SEQUENCE" \
             --custom "$RUNNER_TEMP/out/custom.json" \
@@ -130,23 +154,33 @@ jobs:
       - name: Open the pull request for the signers
         id: pr
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Production pushes to and opens the pull request in the production ledger repository.
+          GH_TOKEN: ${{ steps.channel.outputs.channel == 'production' && secrets.SHIPSIDE_LEDGER_TOKEN || github.token }}
+          LEDGER_REPO: ${{ steps.channel.outputs.ledger_repo }}
+          CAVE_BASE: ${{ github.event.repository.default_branch }}
           P: ${{ steps.info.outputs.product }}
           C: ${{ steps.info.outputs.channel }}
           N: ${{ steps.info.outputs.sequence }}
           RID: ${{ steps.info.outputs.release_id }}
           DIR: ${{ steps.info.outputs.release_dir }}
-          BASE: ${{ github.event.repository.default_branch }}
           DEV: ${{ steps.info.outputs.dev }}
           FIRST: ${{ steps.info.outputs.first }}
         run: |
           set -euo pipefail
           branch="shipside/$P/$C/$N"
+          if [ "$C" = production ]; then
+            BASE=$(gh api "repos/$LEDGER_REPO" --jq .default_branch)
+            ledger=.
+          else
+            BASE=$CAVE_BASE
+            ledger=./$LEDGER_DIR
+          fi
           gh auth setup-git
+          cd "$REPO_DIR"
           git config user.name "shipside-release"
           git config user.email "shipside-release@users.noreply.github.com"
           git switch -c "$branch"
-          git add "$DIR"
+          git add -- "${DIR#"$REPO_DIR"/}"
           git commit -q -m "shipside: draft $P/$C/$N ($RID)"
           git push -q origin "$branch"
           {
@@ -155,12 +189,17 @@ jobs:
             echo "Signers: review and sign with your own tool. It uses the root you pinned at enrollment and re-checks everything it shows:"
             echo
             echo '```'
+            [ "$C" != production ] || echo "git clone $GITHUB_SERVER_URL/$LEDGER_REPO.git && cd ${LEDGER_REPO#*/}"
             echo "git fetch origin $branch && git switch $branch"
             extra=""
-            [ "$DEV" != true ] || extra=" --devlog ./$LEDGER_DIR/devlog"
-            echo "shipside-signer sign --ledger ./$LEDGER_DIR --product $P --channel $C --sequence $N --release $RID --yubikey$extra"
+            [ "$DEV" != true ] || extra=" --devlog $ledger/devlog"
+            echo "shipside-signer sign --ledger $ledger --product $P --channel $C --sequence $N --release $RID --yubikey$extra"
             echo '```'
             echo
+            if [ "$C" = production ]; then
+              echo "If the newest targets' product policy requires a rebuild for production (FORMAT §5.4), your signer refuses without it: run \`shipside-signer rebuild\` on a separate machine with no signer material first. The draft notice lists the exact steps."
+              echo
+            fi
             if [ "$FIRST" = true ]; then
               echo
               echo "**WARNING: this is a first release (no predecessor).** Your signer will warn and require its first-release flag; add it only if you expected a first release."
@@ -171,9 +210,9 @@ jobs:
           } > "$RUNNER_TEMP/pr-body.md"
           # The at-inc organization does not let Actions open pull requests. Signers then sign on the branch
           # (collect runs on pushes to shipside/**) and anyone may open the pull request by hand.
-          url=$(gh pr create --base "$BASE" --head "$branch" \
+          url=$(gh pr create --repo "$LEDGER_REPO" --base "$BASE" --head "$branch" \
             --title "shipside: $P/$C/$N" --body-file "$RUNNER_TEMP/pr-body.md") \
-            || { url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$branch"; echo "::notice::no pull request (Actions may not open one here); sign on $branch"; }
+            || { url="$GITHUB_SERVER_URL/$LEDGER_REPO/tree/$branch"; echo "::notice::no pull request (Actions may not open one here); sign on $branch"; }
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
@@ -181,7 +220,9 @@ jobs:
     # The bot holds the chat token but no write permission; it re-checks independently (D8).
     needs: draft
     env:
-      LEDGER_DIR: ${{ needs.draft.outputs.channel == 'production' && 'ledger-production' || 'ledger' }}
+      # The ledger inside the release branch's checkout: ledger/ here for staging, the top of at-inc/shipside-ledger
+      # for production.
+      LEDGER_DIR: ${{ needs.draft.outputs.channel == 'production' && '.' || 'ledger' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -201,6 +242,7 @@ jobs:
       - name: Check out the release branch (data only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: ${{ needs.draft.outputs.ledger_repo }}
           ref: ${{ needs.draft.outputs.branch }}
           path: ledger
           persist-credentials: false
@@ -232,6 +274,7 @@ jobs:
           C: ${{ needs.draft.outputs.channel }}
           N: ${{ needs.draft.outputs.sequence }}
           PR: ${{ needs.draft.outputs.pr }}
+          LEDGER_URL: ${{ github.server_url }}/${{ needs.draft.outputs.ledger_repo }}
         run: |
           SHIPSIDE_TRUSTED_ROOT="cave-main/$PINNED_ROOT_DIR/shipside-root$([ "$C" = production ] || printf %s -staging).json" node tooling/tools/bin/shipside bot draft --ledger "ledger/$LEDGER_DIR" --ledger-path "$LEDGER_DIR" \
-            --product "$P" --channel "$C" --sequence "$N" --pr "$PR" --artifacts "$RUNNER_TEMP/out" --print
+            --ledger-url "$LEDGER_URL" --product "$P" --channel "$C" --sequence "$N" --pr "$PR" --artifacts "$RUNNER_TEMP/out" --print

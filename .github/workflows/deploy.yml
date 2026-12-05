@@ -1,6 +1,9 @@
 # Deploys a CAVE release that Shipside published (<ledger>/releases/cave/<channel>/<sequence>/bundle.json, where the ledger
-# is ledger/ for staging and ledger-production/ for production).
-# Triggered by Shipside's deploy hook (repository_dispatch "shipside-release": a trigger, not trust) or by hand.
+# is ledger/ here for staging and the repository at-inc/shipside-ledger, at the release's tag, for production).
+# The deployed release.json is recorded next to the bundle for staging and in deployments/production/<sequence>/ here
+# for production (the production ledger is not written from this repository).
+# Triggered by Shipside's deploy hook (repository_dispatch "shipside-release": a trigger, not trust; staging from this
+# repository's publish workflow, production from at-inc/shipside-ledger's) or by hand.
 # tools/deploy.sh verifies the bundle with the enclave's own verifier, checks and rebuilds the artifacts, creates the
 # per-release KMS key from the fixed template (E1) and restarts the enclaves via SSM.
 # The deploy role (GitHub OIDC, `release` environment) can only do those steps. It cannot make a release that
@@ -49,10 +52,23 @@ jobs:
           [ "$P_PRODUCT" = cave ] || { echo "not a CAVE release: $P_PRODUCT"; exit 0; }
           [[ "$P_CHANNEL" =~ ^(production|staging)$ ]] && [[ "$P_SEQUENCE" =~ ^[1-9][0-9]*$ ]] || { echo "::error::bad channel or sequence"; exit 1; }
           [[ -z "$P_RUN" || "$P_RUN" =~ ^[0-9]+$ ]] || { echo "::error::bad run id"; exit 1; }
-          # One ledger per channel (each has its own root chain): ledger/ for staging, ledger-production/ for production.
-          ledger=$([ "$P_CHANNEL" = production ] && echo ledger-production || echo ledger)
-          [ -f "$ledger/releases/cave/$P_CHANNEL/$P_SEQUENCE/release.json" ] && { echo "already deployed"; exit 0; }
-          { echo "channel=$P_CHANNEL"; echo "sequence=$P_SEQUENCE"; echo "run=$P_RUN"; echo "ledger=$ledger"; } >> "$GITHUB_OUTPUT"
+          # One ledger per channel (each has its own root chain): ledger/ here for staging, at-inc/shipside-ledger
+          # (checked out below) for production. `record` is where deploy.sh writes the deployed release.json.
+          if [ "$P_CHANNEL" = production ]; then
+            ledger=shipside-ledger; record=deployments/production
+          else
+            ledger=ledger; record=ledger/releases/cave/staging
+          fi
+          [ -f "$record/$P_SEQUENCE/release.json" ] && { echo "already deployed"; exit 0; }
+          { echo "channel=$P_CHANNEL"; echo "sequence=$P_SEQUENCE"; echo "run=$P_RUN"; echo "ledger=$ledger"; echo "record=$record"; } >> "$GITHUB_OUTPUT"
+      - name: Check out the production ledger at the release's tag
+        if: steps.pick.outputs.channel == 'production'
+        uses: actions/checkout@v4
+        with:
+          repository: at-inc/shipside-ledger
+          ref: refs/tags/shipside/cave/production/${{ steps.pick.outputs.sequence }}
+          path: shipside-ledger
+          persist-credentials: false
       - name: Fetch the attested artifacts
         id: artifacts
         if: steps.pick.outputs.channel
@@ -80,6 +96,8 @@ jobs:
         env:
           ARTIFACTS: ${{ steps.artifacts.outputs.dir }}
           DIR: ${{ steps.pick.outputs.ledger }}/releases/cave/${{ steps.pick.outputs.channel }}/${{ steps.pick.outputs.sequence }}
+          # deploy.sh reads the production bundle from this checkout of at-inc/shipside-ledger.
+          PRODUCTION_LEDGER: ${{ github.workspace }}/shipside-ledger
           NAME: ${{ steps.pick.outputs.channel }}-${{ steps.pick.outputs.sequence }}
           FORCE_GENESIS: ${{ inputs.genesis || false }}
           GENESIS_VAR: ${{ vars.CAVE_GENESIS }}
@@ -104,6 +122,6 @@ jobs:
           git switch main
           git config user.name "cave-release"
           git config user.email "release-bot@users.noreply.github.com"
-          git add "${{ steps.pick.outputs.ledger }}/releases"
+          git add "${{ steps.pick.outputs.record }}"
           git commit -m "release: deployed cave ${{ steps.pick.outputs.channel }} ${{ steps.pick.outputs.sequence }}"
           git push origin main
