@@ -111,7 +111,9 @@ jobs:
           if [ "$preds" = 0 ] || [ "$FORCE_GENESIS" = true ] || [ "$GENESIS_VAR" = "$NAME" ]; then
             export GENESIS=1
           else
-            PREDECESSOR_INSTANCE=$(aws ec2 describe-instances --filters Name=tag:aside:stack,Values=vault Name=instance-state-name,Values=running \
+            # Each channel's parents carry their own tag (infrastructure/vault.ts): vault-production or vault.
+            stack=$([ "${{ steps.pick.outputs.channel }}" = production ] && echo vault-production || echo vault)
+            PREDECESSOR_INSTANCE=$(aws ec2 describe-instances --filters "Name=tag:aside:stack,Values=$stack" Name=instance-state-name,Values=running \
               --query 'Reservations[].Instances[].InstanceId' --output text | tr '\t' '\n' | sort | head -1)
             export PREDECESSOR_INSTANCE
           fi
