@@ -495,7 +495,7 @@ async fn stage4_cookies_profile_secret_fetch_connectors() {
     let dev = Device::new(USER, 1);
     setup(&node, &dev).await;
     let sealed = call(&node, "sealCookies", json!({"userId": USER, "cookies": [
-        {"domain": ".example.com", "path": "/", "name": "sid", "value": "abc"},
+        {"domain": ".example.com", "path": "/", "name": "sid", "value": "abc", "secure": false, "sourceScheme": "Secure", "sourcePort": 443},
         {"domain": "localhost", "path": "/", "name": "x", "value": "y"}], "domains": ["www.example.com"]})).await.unwrap();
     let sites = sealed["sites"].as_array().unwrap();
     assert_eq!(sites.len(), 1);
@@ -503,7 +503,11 @@ async fn stage4_cookies_profile_secret_fetch_connectors() {
     let before = w.store.keys(LOG, "v1/").len();
     let got = call(&node, "cookies", json!({"userId": USER, "sites": [{"site": sites[0]["site"], "sealed": sites[0]["sealed"]}]})).await.unwrap();
     assert_eq!(got["sites"][0]["site"], "example.com");
-    assert_eq!(got["sites"][0]["cookies"][0]["value"], "abc");
+    let cookie = &got["sites"][0]["cookies"][0];
+    assert_eq!(cookie["value"], "abc");
+    assert_eq!(cookie["secure"], false);
+    assert_eq!(cookie["sourceScheme"], "Secure");
+    assert_eq!(cookie["sourcePort"], 443);
     assert_eq!(w.store.keys(LOG, "v1/").len(), before + 1);
 
     let k1 = call(&node, "profileKey", json!({"userId": USER})).await.unwrap();
