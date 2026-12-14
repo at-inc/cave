@@ -229,7 +229,9 @@
         "secure": true,
         "httpOnly": true,
         "sameSite": "Lax",
-        "expires": 1767225600
+        "expires": 1767225600,
+        "sourceScheme": "Secure",
+        "sourcePort": 443
       },
       {
         "domain": "embed.example.com",
@@ -252,13 +254,13 @@
         "httpOnly": false
       }
     ],
-    "canonicalRules": "path default \"/\"; secure/httpOnly default false; sameSite only Strict|Lax|None (case-insensitive in); expires only if > 0, floored to integer seconds; partitionKey {topLevelSite, hasCrossSiteAncestor default false}; all other fields dropped; sorted by (domain, path, name, partition).",
+    "canonicalRules": "Default path to \"/\" and secure/httpOnly to false. Keep sameSite (Strict, Lax or None, case-insensitive), positive expires floored to seconds, partitionKey {topLevelSite, hasCrossSiteAncestor default false}, sourceScheme and sourcePort when supplied. Drop other fields. Sort by (domain, path, name, partition).",
     "hashInput": "[{\"domain\":\".example.com\",\"name\":\"sid\",\"partition\":\"\",\"path\":\"/\",\"value\":\"abc\"},{\"domain\":\"embed.example.com\",\"name\":\"chip\",\"partition\":\"https://news.example.org\",\"path\":\"/\",\"value\":\"1\"},{\"domain\":\"www.example.com\",\"name\":\"pref\",\"partition\":\"\",\"path\":\"/\",\"value\":\"dark\"}]",
-    "plaintext": "{\"cookies\":[{\"domain\":\".example.com\",\"expires\":1767225600,\"httpOnly\":true,\"name\":\"sid\",\"path\":\"/\",\"sameSite\":\"Lax\",\"secure\":true,\"value\":\"abc\"},{\"domain\":\"embed.example.com\",\"httpOnly\":false,\"name\":\"chip\",\"partitionKey\":{\"hasCrossSiteAncestor\":false,\"topLevelSite\":\"https://news.example.org\"},\"path\":\"/\",\"secure\":true,\"value\":\"1\"},{\"domain\":\"www.example.com\",\"httpOnly\":false,\"name\":\"pref\",\"path\":\"/\",\"secure\":false,\"value\":\"dark\"}],\"domain\":\"example.com\",\"kind\":\"cookie-jar-site\",\"v\":1}",
+    "plaintext": "{\"cookies\":[{\"domain\":\".example.com\",\"expires\":1767225600,\"httpOnly\":true,\"name\":\"sid\",\"path\":\"/\",\"sameSite\":\"Lax\",\"secure\":true,\"sourcePort\":443,\"sourceScheme\":\"Secure\",\"value\":\"abc\"},{\"domain\":\"embed.example.com\",\"httpOnly\":false,\"name\":\"chip\",\"partitionKey\":{\"hasCrossSiteAncestor\":false,\"topLevelSite\":\"https://news.example.org\"},\"path\":\"/\",\"secure\":true,\"value\":\"1\"},{\"domain\":\"www.example.com\",\"httpOnly\":false,\"name\":\"pref\",\"path\":\"/\",\"secure\":false,\"value\":\"dark\"}],\"domain\":\"example.com\",\"kind\":\"cookie-jar-site\",\"v\":1}",
     "upload": {
       "site": "I4qkGvXLmaO4F0toELV8rOipNCDB3Z_qsZMaQKvxgmU",
       "hash": "sQcs3fQnVJgSLVxJ9TTUhUqA-uGOw-e4Hgll8NKy1Uc",
-      "sealed": "W3cD9Bu9pfjxR5EawHV-J5Uy-Cq8CBfaF9dch6GE0wVOBdIcaDAdKrUXLA-N2drSO56p_3Fsb91VzOXpTGK55JkSNwsEP29RnzWTZd3ao7e_DWZ3A9Fg-ypEDv7QQG6YOroiHzVNgwjqNEhrQY62x_S-x_yX1pSX_nqXGKfbbInXdp-29WXyRQv_4k-k5E9O_HdC94KfhoH7D_EjSVkF1oMXoxajl3JGLGMTxZNugP3oDn7C1cjRYey4_8Hxks7o1jG9RDpqt45YmzJRgERHTCDuCf487zanjV7bZX-Qy-XiV_j8lXOK8BWu8jxNl11oOL9I1xXzbhtmFgIW-J8cSjROqy8bSGLZ8jrR4JgnJltVGwgTnZTAok-22T1CP1uKRUojRXqi8BfhQwng1scihOHA-7knhkmTY93-MzYd6PA6XQItgWf58-tS-AaTP3i3-HNV6W2m2dfGKRvziih9zuNW48RDDKZFPgxj74RScyFJHXJa0u1Dm5slGWHkEe5pOC86MDRWis65qNApTSgORbJXoi3doaH_SBxifrF-G0M_eRn7u9Th8vcuWGLO4c5xJLnHhX2G6ge8kptL2BGrbROOApUcxIbeBcR3ekxj12QRwJR0n9mAz0bbAMiSit_D4T3QRqXY3Hh4SJ1_yy1rhCPe0wQ9jTTpU8Kf734HaQxOQB7IXFUrFOz9zyLMpiA"
+      "sealed": "roch3pEu70GL7MpOQ5XfTXs6jm0Q_yGXRgISjyuvY2-PdAQgrxYDpnxMI4NE2mV0ONPoBlizxCJYCqLvbi58BXErdWX1586PX6LwmhfFG-Q9MeR1gPV3t7aOK3hfG8O747akSX5Gp09GCA_SAXAAT3hPWN1qKyIg-ch_LWAESDCnOUZaIZQ4ZGVDx_4cII6UC2khChgIh-jk44pGPuwQFqKe-RAhltz3dGqVGdt600IQq0J5aEMkBpMCTrBFmLW81kjbpC4XurOAL9uwYAdGo9hpG0F9dSvtCVJmfyQF8uDG33-GQlslkiXMgTfrEiMVz8y6fEPmk8KrlIzDwCsFEAZBWcs7_RofwAsZc1kUU2UaeqFM-lnGCztcg_CLSysfBop9KdC_sJwQlN2dvQUBCEmzWfKHXaFh0uoETzLy74V7lwqHEEDDomu4AuWg5f-5XgtTigIX9b3XqFjz0A69ENkzt5TDnPCaBBVWjuHXWxeNCf2irYWBgM8nwYg_3o0sUZYVqVrhsOKGaRSOkUdc1-TfjWT4v8gBYC0WrO0n36CzJFT4GkYHLvdiD8C-sICnw3gwPTLRbsE8Sodw5dUGlkcZnhgSy20JBIL88Lgn3g21Gu97jQrVThf4UZ_t9M4pqCYf29pJcpA49L7tOAp2_Sq6_TQYai-vjIfZbDhWS2UTzN6AKetmxpwBbSOSaz_iDd3J526rcp9xEP8eaFvsWjbNluXg68vKbbCKbNAqwGN7Ax4TMIfp7Q"
     }
   },
   "ed25519": [

@@ -312,7 +312,7 @@ pub fn open_jar_site(cookie_jar_key: &[u8; 32], site: &str, sealed: &str) -> Res
 }
 
 /// `canonicalJarCookie` (Aside's crypto library, cookie-jar.ts): `{domain, path, name, value, secure, httpOnly, sameSite?,
-/// expires?, partitionKey?}` with defaults filled and every other field dropped, so every peer seals the same bytes.
+/// expires?, partitionKey?, sourceScheme?, sourcePort?}` with defaults filled and every other field dropped.
 fn canonical_cookie(c: &Value) -> Result<Value> {
     let bad = || VaultError::invalid("cookie needs domain, path, name and value");
     let mut out = Map::new();
@@ -322,6 +322,18 @@ fn canonical_cookie(c: &Value) -> Result<Value> {
     out.insert("value".into(), c.get("value").and_then(Value::as_str).ok_or_else(bad)?.into());
     out.insert("secure".into(), c.get("secure").and_then(Value::as_bool).unwrap_or(false).into());
     out.insert("httpOnly".into(), c.get("httpOnly").and_then(Value::as_bool).unwrap_or(false).into());
+    if let Some(scheme) = c.get("sourceScheme") {
+        if !matches!(scheme.as_str(), Some("Unset" | "NonSecure" | "Secure")) {
+            return Err(VaultError::invalid("invalid cookie source scheme"));
+        }
+        out.insert("sourceScheme".into(), scheme.clone());
+    }
+    if let Some(port) = c.get("sourcePort") {
+        if !matches!(port.as_i64(), Some(-1 | 1..=65535)) {
+            return Err(VaultError::invalid("invalid cookie source port"));
+        }
+        out.insert("sourcePort".into(), port.clone());
+    }
     let same_site = c.get("sameSite").and_then(Value::as_str).map(str::to_ascii_lowercase);
     if let Some(ss) = match same_site.as_deref() {
         Some("strict") => Some("Strict"),
@@ -751,6 +763,21 @@ mod tests {
     fn scrub_all_forms() {
         let s = scrub("k=sk-live-123 b64=c2stbGl2ZS0xMjM= url=sk-live-123", &["sk-live-123".into()]);
         assert!(!s.contains("sk-live-123") && !s.contains("c2stbGl2ZS0xMjM"));
+    }
+
+    #[test]
+    fn cookie_source_bounds() {
+        let mut c = json!({"domain": ".example.com", "name": "pref", "value": "dark", "sourceScheme": "Unset", "sourcePort": -1});
+        let canonical = canonical_cookie(&c).unwrap();
+        assert_eq!(canonical["sourceScheme"], "Unset");
+        assert_eq!(canonical["sourcePort"], -1);
+        for port in [json!(0), json!(1.5), json!(65536)] {
+            c["sourcePort"] = port;
+            assert!(canonical_cookie(&c).is_err());
+        }
+        c["sourcePort"] = json!(443);
+        c["sourceScheme"] = json!("https");
+        assert!(canonical_cookie(&c).is_err());
     }
 
     #[test]
