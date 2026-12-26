@@ -132,8 +132,35 @@ jobs:
             export PREDECESSOR_INSTANCE
           fi
           tools/deploy.sh "${{ steps.pick.outputs.channel }}" "${{ steps.pick.outputs.sequence }}"
+      - name: Save the Cloud deployment record
+        id: cloud_record
+        if: steps.pick.outputs.channel == 'production-cloud'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloud-record-${{ steps.pick.outputs.sequence }}-${{ github.run_attempt }}
+          path: deployments/production-cloud/${{ steps.pick.outputs.sequence }}/release.json
+          if-no-files-found: error
+      - name: Prepare the Cloud record for review
+        if: steps.pick.outputs.channel == 'production-cloud'
+        env:
+          N: ${{ steps.pick.outputs.sequence }}
+          ARTIFACT: ${{ steps.cloud_record.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
+          file="deployments/production-cloud/$N/release.json"
+          branch="record/production-cloud-$N"
+          # Actions may push a branch but cannot open PRs in this organization.
+          git switch -c "$branch" origin/main
+          git add -- "$file"
+          git -c user.name=cave-release -c user.email=release-bot@users.noreply.github.com commit -m "release: record cave production-cloud $N" -- "$file"
+          if git push origin "$branch"; then
+            echo "[Open a PR for $file]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Cloud record branch unavailable. Use the saved record to open a PR."
+            echo "Open a PR adding the [saved record]($ARTIFACT) as $file. Check for an existing PR first. No redeploy is needed." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Record the deployed release
-        if: steps.pick.outputs.channel
+        if: steps.pick.outputs.channel && steps.pick.outputs.channel != 'production-cloud'
         run: |
           git switch main
           git config user.name "cave-release"
