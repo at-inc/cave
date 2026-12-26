@@ -15,10 +15,10 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: production or staging
+        description: production, production-cloud or staging
         required: true
         type: choice
-        options: [staging, production]
+        options: [staging, production, production-cloud]
       sequence:
         description: Release sequence
         required: true
@@ -33,7 +33,7 @@ concurrency: deploy
 jobs:
   deploy:
     runs-on: ubuntu-24.04-arm
-    environment: release
+    environment: ${{ (github.event.client_payload.channel || inputs.channel) == 'production-cloud' && 'release-production-cloud' || 'release' }}
     permissions:
       id-token: write
       contents: write
@@ -44,17 +44,21 @@ jobs:
       - name: Pick the release
         id: pick
         env:
+          CLOUD_LEDGER: ${{ vars.PRODUCTION_CLOUD_LEDGER_REPO }}
           P_CHANNEL: ${{ github.event.client_payload.channel || inputs.channel }}
           P_SEQUENCE: ${{ github.event.client_payload.sequence || inputs.sequence }}
           P_PRODUCT: ${{ github.event.client_payload.product || 'cave' }}
           P_RUN: ${{ github.event.client_payload.buildRun || inputs.artifacts-run }}
         run: |
           [ "$P_PRODUCT" = cave ] || { echo "not a CAVE release: $P_PRODUCT"; exit 0; }
-          [[ "$P_CHANNEL" =~ ^(production|staging)$ ]] && [[ "$P_SEQUENCE" =~ ^[1-9][0-9]*$ ]] || { echo "::error::bad channel or sequence"; exit 1; }
+          [[ "$P_CHANNEL" =~ ^(production|production-cloud|staging)$ ]] && [[ "$P_SEQUENCE" =~ ^[1-9][0-9]*$ ]] || { echo "::error::bad channel or sequence"; exit 1; }
           [[ -z "$P_RUN" || "$P_RUN" =~ ^[0-9]+$ ]] || { echo "::error::bad run id"; exit 1; }
           # One ledger per channel (each has its own root chain): ledger/ here for staging, at-inc/shipside-ledger
           # (checked out below) for production. `record` is where deploy.sh writes the deployed release.json.
-          if [ "$P_CHANNEL" = production ]; then
+          if [ "$P_CHANNEL" = production-cloud ]; then
+            [[ "$CLOUD_LEDGER" =~ ^at-inc/[a-z0-9][a-z0-9_-]*$ && "$CLOUD_LEDGER" != at-inc/shipside-ledger && "$CLOUD_LEDGER" != at-inc/cave ]] || { echo "::error::set the independent production-cloud ledger"; exit 1; }
+            ledger=shipside-ledger-cloud; record=deployments/production-cloud
+          elif [ "$P_CHANNEL" = production ]; then
             ledger=shipside-ledger; record=deployments/production
           else
             ledger=ledger; record=ledger/releases/cave/staging
@@ -62,12 +66,12 @@ jobs:
           [ -f "$record/$P_SEQUENCE/release.json" ] && { echo "already deployed"; exit 0; }
           { echo "channel=$P_CHANNEL"; echo "sequence=$P_SEQUENCE"; echo "run=$P_RUN"; echo "ledger=$ledger"; echo "record=$record"; } >> "$GITHUB_OUTPUT"
       - name: Check out the production ledger at the release's tag
-        if: steps.pick.outputs.channel == 'production'
+        if: steps.pick.outputs.channel == 'production' || steps.pick.outputs.channel == 'production-cloud'
         uses: actions/checkout@v4
         with:
-          repository: at-inc/shipside-ledger
-          ref: refs/tags/shipside/cave/production/${{ steps.pick.outputs.sequence }}
-          path: shipside-ledger
+          repository: ${{ steps.pick.outputs.channel == 'production' && 'at-inc/shipside-ledger' || vars.PRODUCTION_CLOUD_LEDGER_REPO }}
+          ref: refs/tags/shipside/cave/${{ steps.pick.outputs.channel }}/${{ steps.pick.outputs.sequence }}
+          path: ${{ steps.pick.outputs.ledger }}
           persist-credentials: false
       - name: Fetch the attested artifacts
         id: artifacts
@@ -89,7 +93,7 @@ jobs:
         if: steps.pick.outputs.channel
         with:
           # Each channel has its own CAVE and deploy role (infrastructure/vault.ts); the production role is fixed.
-          role-to-assume: ${{ steps.pick.outputs.channel == 'production' && 'arn:aws:iam::617255150927:role/aside-vault/aside-vault-production-release-deploy' || vars.DEPLOY_ROLE_ARN }}
+          role-to-assume: ${{ steps.pick.outputs.channel == 'production-cloud' && 'arn:aws:iam::617255150927:role/aside-vault/aside-vault-cloud-release-deploy' || steps.pick.outputs.channel == 'production' && 'arn:aws:iam::617255150927:role/aside-vault/aside-vault-production-release-deploy' || vars.DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
       - name: Deploy
         if: steps.pick.outputs.channel
@@ -98,6 +102,8 @@ jobs:
           DIR: ${{ steps.pick.outputs.ledger }}/releases/cave/${{ steps.pick.outputs.channel }}/${{ steps.pick.outputs.sequence }}
           # deploy.sh reads the production bundle from this checkout of at-inc/shipside-ledger.
           PRODUCTION_LEDGER: ${{ github.workspace }}/shipside-ledger
+          PRODUCTION_CLOUD_LEDGER: ${{ github.workspace }}/shipside-ledger-cloud
+          CHANNEL: ${{ steps.pick.outputs.channel }}
           NAME: ${{ steps.pick.outputs.channel }}-${{ steps.pick.outputs.sequence }}
           FORCE_GENESIS: ${{ inputs.genesis || false }}
           GENESIS_VAR: ${{ vars.CAVE_GENESIS }}
@@ -105,14 +111,20 @@ jobs:
           set -euo pipefail
           # No predecessors: a first release (genesis) creates its service keys. Otherwise one running parent keeps the
           # predecessor while the others boot the successor, which receives the keys from it (E2).
+          stack=""
           preds=$(jq -r '.release.payload' "$DIR/bundle.json" | base64 -d | jq '.predecessors | length')
           # Recovery: the input, or the repository variable CAVE_GENESIS naming this release (e.g. staging-6), forces
           # a genesis boot when no predecessor is running to forward keys.
-          if [ "$preds" = 0 ] || [ "$FORCE_GENESIS" = true ] || [ "$GENESIS_VAR" = "$NAME" ]; then
+          if [ "$CHANNEL" = production-cloud ]; then
+            # The cloud deployment derives first boot from the verified release, never a recovery flag.
+            [ "$FORCE_GENESIS" != true ] && [ "$GENESIS_VAR" != "$NAME" ] || { echo "::error::cannot force cloud genesis"; exit 1; }
+            if [ "$preds" != 0 ]; then stack=vault-production-cloud; fi
+          elif [ "$preds" = 0 ] || [ "$FORCE_GENESIS" = true ] || [ "$GENESIS_VAR" = "$NAME" ]; then
             export GENESIS=1
           else
-            # Each channel's parents carry their own tag (infrastructure/vault.ts): vault-production or vault.
-            stack=$([ "${{ steps.pick.outputs.channel }}" = production ] && echo vault-production || echo vault)
+            stack=$([ "$CHANNEL" = production ] && echo vault-production || echo vault)
+          fi
+          if [ -n "${stack:-}" ]; then
             PREDECESSOR_INSTANCE=$(aws ec2 describe-instances --filters "Name=tag:aside:stack,Values=$stack" Name=instance-state-name,Values=running \
               --query 'Reservations[].Instances[].InstanceId' --output text | tr '\t' '\n' | sort | head -1)
             export PREDECESSOR_INSTANCE

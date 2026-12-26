@@ -18,16 +18,22 @@ pub const AWS_NITRO_ROOT_G1_SHA256: &str = "641a0321a3e244efe456463195d606317ed7
 
 pub const ACCOUNT_ID: &str = "617255150927";
 pub const REGION: &str = "us-east-1";
-/// The staging and production CAVEs have separate buckets (infrastructure/vault.ts `channel`), so a staging image
-/// can never read or append to production state.
+#[cfg(all(feature = "staging", feature = "production-cloud"))]
+compile_error!("staging and production-cloud are mutually exclusive");
+
+// Each profile owns an independent append-only log and sealed key store.
 #[cfg(feature = "staging")]
 pub const LOG_BUCKET: &str = "aside-vault-log-617255150927";
 #[cfg(feature = "staging")]
 pub const SEALED_BUCKET: &str = "aside-vault-sealed-617255150927";
-#[cfg(not(feature = "staging"))]
+#[cfg(not(any(feature = "staging", feature = "production-cloud")))]
 pub const LOG_BUCKET: &str = "aside-vault-production-log-617255150927";
-#[cfg(not(feature = "staging"))]
+#[cfg(not(any(feature = "staging", feature = "production-cloud")))]
 pub const SEALED_BUCKET: &str = "aside-vault-production-sealed-617255150927";
+#[cfg(feature = "production-cloud")]
+pub const LOG_BUCKET: &str = "aside-vault-cloud-log-617255150927";
+#[cfg(feature = "production-cloud")]
+pub const SEALED_BUCKET: &str = "aside-vault-cloud-sealed-617255150927";
 pub const LISTEN_PORT: u32 = 5000;
 pub const PARENT_CID: u32 = 3;
 pub const EGRESS_PORT: u32 = 8000;
@@ -35,8 +41,10 @@ pub const CONFIG_PORT: u32 = 8001;
 /// Shipside root compiled into the image (payload bytes). Production: `deploy/shipside-root.json`, a placeholder
 /// until the production root ceremony, so a production image refuses to boot; replacing the file moves PCR0, which is
 /// the point.
-#[cfg(not(feature = "staging"))]
+#[cfg(not(any(feature = "staging", feature = "production-cloud")))]
 pub const SHIPSIDE_ROOT: &[u8] = include_bytes!("../../../deploy/shipside-root.json");
+#[cfg(feature = "production-cloud")]
+pub const SHIPSIDE_ROOT: &[u8] = include_bytes!("../../../deploy/shipside-root-production-cloud.json");
 /// Staging builds only (`--features staging`): the CAVE staging dev root. Clearly not production (F5).
 #[cfg(feature = "staging")]
 pub const SHIPSIDE_ROOT: &[u8] = include_bytes!("../../../deploy/shipside-root-staging.json");
@@ -44,9 +52,11 @@ pub const SHIPSIDE_ROOT: &[u8] = include_bytes!("../../../deploy/shipside-root-s
 /// Caller and capability keys compiled into a production image (`deploy/cave-keys.json`): each caller key names its
 /// service, whose methods (`cave_core::auth::SERVICE_METHODS`) are the only ones it may sign. It ships with empty
 /// lists until the production keys exist, so a production image refuses to boot; filling it in moves PCR0.
-#[cfg(not(feature = "staging"))]
+#[cfg(not(any(feature = "staging", feature = "production-cloud")))]
 pub const CAVE_KEYS: &[u8] = include_bytes!("../../../deploy/cave-keys.json");
 
+#[cfg(feature = "production-cloud")]
+pub const CAVE_KEYS: &[u8] = include_bytes!("../../../deploy/cave-keys-production-cloud.json");
 /// The staging keys (`deploy/cave-keys-staging.json`): what the deployed staging Workers sign with, since they refuse
 /// dev seeds as secrets. A staging image accepts them next to the public dev keys; a production image compiles them in
 /// only to refuse to boot if it shares a key with them.
@@ -59,7 +69,14 @@ pub fn auth_keys() -> Result<cave_core::auth::AuthKeys> {
     #[cfg(feature = "staging")]
     return auth_keys_for(None, CAVE_KEYS_STAGING);
     #[cfg(not(feature = "staging"))]
-    return auth_keys_for(Some(CAVE_KEYS), CAVE_KEYS_STAGING);
+    {
+        let keys = auth_keys_for(Some(CAVE_KEYS), CAVE_KEYS_STAGING)?;
+        #[cfg(feature = "production-cloud")]
+        if keys.shares_key_with(&cave_core::auth::AuthKeys::parse(include_bytes!("../../../deploy/cave-keys.json"))?) {
+            return Err(VaultError::forbidden("production-cloud shares a production caller or capability key"));
+        }
+        Ok(keys)
+    }
 }
 
 /// The rule behind `auth_keys`: `None` (a staging build) is the dev keys plus `staging`; a production file must
@@ -79,8 +96,14 @@ pub fn auth_keys_for(production: Option<&[u8]>, staging: &[u8]) -> Result<cave_c
     }
 }
 
-/// The Shipside channel this image installs (A.1: staging images under the dev root, production under production).
-pub const CHANNEL: &str = if cfg!(feature = "staging") { "staging" } else { "production" };
+/// The Shipside channel is compiled into the image, independent of the parent.
+pub const CHANNEL: &str = if cfg!(feature = "staging") {
+    "staging"
+} else if cfg!(feature = "production-cloud") {
+    "production-cloud"
+} else {
+    "production"
+};
 
 /// This image's release version, compiled in (`VAULT_RELEASE_VERSION` at build time); never taken from the parent.
 /// The release bundle's `sequence` must equal it.
@@ -95,7 +118,15 @@ pub fn release_version() -> Result<u64> {
 
 /// The compiled-in trust. A production build refuses a missing (placeholder) root and any root with a dev key (F5).
 pub fn release_trust() -> Result<Trust> {
-    trust_for(SHIPSIDE_ROOT, CHANNEL, cfg!(feature = "staging"))
+    let trust = trust_for(SHIPSIDE_ROOT, CHANNEL, cfg!(feature = "staging"))?;
+    #[cfg(feature = "production-cloud")]
+    {
+        let root: Value = serde_json::from_slice(trust.root()).map_err(|_| VaultError::forbidden("invalid root"))?;
+        if root["x-shipside"]["channel"] != CHANNEL {
+            return Err(VaultError::forbidden("expected a root bound to production-cloud"));
+        }
+    }
+    Ok(trust)
 }
 
 /// The trust rule behind `release_trust`: the root must be a Shipside root, and only a staging build may hold one
@@ -118,6 +149,10 @@ pub fn verify_own_release(bundle: &[u8], trust: &Trust, now_ms: u64, pcrs: &[[u8
     }
     if r.sequence != version {
         return Err(VaultError::forbidden("the release bundle's sequence is not this image's compiled-in version"));
+    }
+    #[cfg(feature = "production-cloud")]
+    if trust.channel() == CHANNEL && (r.sequence == 1) != r.predecessors.is_empty() {
+        return Err(VaultError::forbidden("only production-cloud release 1 can omit a predecessor"));
     }
     Ok(r)
 }
@@ -227,6 +262,10 @@ pub fn parse_release_json(bytes: &[u8], own_pcr0: &[u8; 48]) -> Result<ReleaseJs
     }
     if !r.kms_key_arn.starts_with(&format!("arn:aws:kms:{REGION}:{ACCOUNT_ID}:key/")) {
         return Err(VaultError::invalid("release.json kmsKeyArn is not a key in the vault account"));
+    }
+    #[cfg(feature = "production-cloud")]
+    if r.genesis == Some(true) && (r.version != 1 || r.predecessor_url.is_some()) {
+        return Err(VaultError::forbidden("production-cloud genesis requires the first release"));
     }
     Ok(r)
 }
@@ -403,6 +442,14 @@ mod tests {
         assert_eq!(r.version, 3);
         assert!(r.genesis.is_none() && r.predecessor_url.is_none());
         assert!(parse_release_json(ok.as_bytes(), &[0u8; 48]).is_err());
+        #[cfg(feature = "production-cloud")]
+        {
+            let mut boot: Value = serde_json::from_str(&ok).unwrap();
+            boot["genesis"] = Value::Bool(true);
+            assert!(parse_release_json(&serde_json::to_vec(&boot).unwrap(), &pcr0).is_err());
+            boot["version"] = Value::from(1);
+            assert!(parse_release_json(&serde_json::to_vec(&boot).unwrap(), &pcr0).is_ok());
+        }
         let foreign = ok.replace("617255150927:key", "111111111111:key");
         assert!(parse_release_json(foreign.as_bytes(), &pcr0).is_err());
         let unbundled = ok.replace(r#","bundle":"e30""#, "");
@@ -417,7 +464,14 @@ mod tests {
             Ok(t) => assert!(cfg!(feature = "staging") || !t.has_dev_keys()),
             Err(e) => assert!(!cfg!(feature = "staging"), "{}", e.message),
         }
+        #[cfg(not(feature = "production-cloud"))]
         assert_eq!(CHANNEL, if cfg!(feature = "staging") { "staging" } else { "production" });
+        #[cfg(feature = "production-cloud")]
+        {
+            assert_eq!(CHANNEL, "production-cloud");
+            assert_eq!(LOG_BUCKET, "aside-vault-cloud-log-617255150927");
+            assert_eq!(SEALED_BUCKET, "aside-vault-cloud-sealed-617255150927");
+        }
     }
 
     #[test]

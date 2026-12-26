@@ -14,6 +14,8 @@ path = "src/main.rs"
 # Staging enclave: compiles in the Shipside staging (dev) root and verifies channel `staging`. Never deployed as
 # production; a production build refuses any root with dev keys.
 staging = []
+# Independent production service. Supply its approved public files in enclave/deploy before building.
+production-cloud = []
 
 [dependencies]
 cave-core = { path = "../cave-core" }

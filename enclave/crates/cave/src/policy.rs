@@ -15,10 +15,14 @@ pub const ACCOUNT_ID: &str = "617255150927";
 pub const PARENT_ROLE_ARN: &str = "arn:aws:iam::617255150927:role/aside-vault/aside-vault-parent";
 #[cfg(feature = "staging")]
 pub const DEPLOY_ROLE_ARN: &str = "arn:aws:iam::617255150927:role/aside-vault/aside-vault-release-deploy";
-#[cfg(not(feature = "staging"))]
+#[cfg(not(any(feature = "staging", feature = "production-cloud")))]
 pub const PARENT_ROLE_ARN: &str = "arn:aws:iam::617255150927:role/aside-vault/aside-vault-production-parent";
-#[cfg(not(feature = "staging"))]
+#[cfg(not(any(feature = "staging", feature = "production-cloud")))]
 pub const DEPLOY_ROLE_ARN: &str = "arn:aws:iam::617255150927:role/aside-vault/aside-vault-production-release-deploy";
+#[cfg(feature = "production-cloud")]
+pub const PARENT_ROLE_ARN: &str = "arn:aws:iam::617255150927:role/aside-vault/aside-vault-cloud-parent";
+#[cfg(feature = "production-cloud")]
+pub const DEPLOY_ROLE_ARN: &str = "arn:aws:iam::617255150927:role/aside-vault/aside-vault-cloud-release-deploy";
 pub const DEPLOYER_ARN: &str = "arn:aws:iam::617255150927:user/jun-mbp14-2026";
 
 pub struct Vars<'a> {
@@ -124,10 +128,14 @@ mod tests {
         assert_eq!(PARENT_ROLE_ARN, "arn:aws:iam::617255150927:role/aside-vault/aside-vault-parent");
         #[cfg(feature = "staging")]
         assert_eq!(DEPLOY_ROLE_ARN, "arn:aws:iam::617255150927:role/aside-vault/aside-vault-release-deploy");
-        #[cfg(not(feature = "staging"))]
+        #[cfg(not(any(feature = "staging", feature = "production-cloud")))]
         assert_eq!(PARENT_ROLE_ARN, "arn:aws:iam::617255150927:role/aside-vault/aside-vault-production-parent");
-        #[cfg(not(feature = "staging"))]
+        #[cfg(not(any(feature = "staging", feature = "production-cloud")))]
         assert_eq!(DEPLOY_ROLE_ARN, "arn:aws:iam::617255150927:role/aside-vault/aside-vault-production-release-deploy");
+        #[cfg(feature = "production-cloud")]
+        assert_eq!(PARENT_ROLE_ARN, "arn:aws:iam::617255150927:role/aside-vault/aside-vault-cloud-parent");
+        #[cfg(feature = "production-cloud")]
+        assert_eq!(DEPLOY_ROLE_ARN, "arn:aws:iam::617255150927:role/aside-vault/aside-vault-cloud-release-deploy");
         assert_eq!(DEPLOYER_ARN, "arn:aws:iam::617255150927:user/jun-mbp14-2026");
     }
 
