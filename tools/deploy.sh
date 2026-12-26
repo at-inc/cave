@@ -84,6 +84,33 @@ if [ "$channel" = production-cloud ]; then
     [ "$(v '.predecessors | length')" -gt 0 ] && [ -n "${PREDECESSOR_INSTANCE:-}" ] \
       || { echo "deploy.sh: production-cloud successor needs a predecessor" >&2; exit 1; }
   fi
+
+  # Cloud writes current only after SSM succeeds. A failed GitHub record must never repeat boot or create a key.
+  first_key() {
+    aws s3api list-objects-v2 --bucket "$RELEASES_BUCKET" --prefix "$1" --max-keys 1 --no-paginate \
+      --query 'Contents[0].Key' --output text
+  }
+  pointer=$(first_key current)
+  if [ "$pointer" = current ]; then
+    current=$(aws s3 cp --only-show-errors "s3://$RELEASES_BUCKET/current" -)
+    if [ "$current" = "$name" ]; then
+      aws s3 cp --only-show-errors "s3://$RELEASES_BUCKET/releases/$name/release.json" "$work/release.json"
+      jq -e --argjson n "$sequence" --arg id "$release_id" --arg pcr "$pcr0" --slurpfile expected "$bundle" '
+        .version == $n and .releaseId == $id and .pcr0 == $pcr and
+        .channel == "production-cloud" and .profile == .channel and (has("genesis") | not) and
+        .bundle == ($expected[0] | del(.attachments))' "$work/release.json" >/dev/null
+      mkdir -p "$record"
+      cp "$work/release.json" "$record/release.json"
+      echo "$name is current. Recovered the deployment record without restarting parents."
+      exit 0
+    fi
+    [[ "$current" =~ ^production-cloud-([1-9][0-9]*)$ ]] && [ "${BASH_REMATCH[1]}" -lt "$sequence" ] \
+      || { echo "deploy.sh: unexpected Cloud current version" >&2; exit 1; }
+  elif [ "$pointer" != None ] || [ "$sequence" != 1 ]; then
+    echo "deploy.sh: missing or ambiguous Cloud current version" >&2; exit 1
+  fi
+  existing=$(first_key "releases/$name/")
+  [ "$existing" = None ] || { echo "deploy.sh: partial $name deployment. Inspect S3 and SSM before recovery." >&2; exit 1; }
 fi
 statement() { jq -r '.release.payload' "$bundle" | base64 -d | jq -r "$1"; }
 
