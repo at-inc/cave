@@ -26,7 +26,11 @@
         "reveal",
         "totp",
         "passkeySign",
-        "secretFetch"
+        "secretFetch",
+        "itemWrite",
+        "onceReveal",
+        "onceSecretFetch",
+        "closeOnce"
       ]
     },
     {

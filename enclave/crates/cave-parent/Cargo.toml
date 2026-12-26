@@ -1,6 +1,6 @@
 [package]
 name = "cave-parent"
-description = "Parent-instance vsock proxy for CAVE (the Aside Vault enclave): TCP to vsock inbound, allowlisted vsock to TCP egress. No parsing of payloads."
+description = "Parent-instance vsock proxy for CAVE (the Aside Vault enclave): TCP to vsock inbound, vsock to TCP egress (listed targets, and public hosts on port 443). No parsing of payloads."
 edition.workspace = true
 version.workspace = true
 license.workspace = true

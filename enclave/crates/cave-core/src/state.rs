@@ -93,6 +93,12 @@ pub struct UserState {
     /// so a device left on an older key after a stalled rotation can still turn cloud access off.
     #[serde(default)]
     pub past_keys: Vec<String>,
+    /// One-time secret ids a `closeOnce` entry closed (id → close time), kept a day and a minute after the close (K9).
+    #[serde(default)]
+    pub closed_once: BTreeMap<String, u64>,
+    /// Latest possible expiry of an envelope whose closure has been pruned. Another replica's clock can lag.
+    #[serde(default)]
+    pub once_pruned_through: u64,
 }
 
 pub const GENESIS_PREV: [u8; 32] = [0u8; 32];
@@ -107,6 +113,9 @@ pub struct UseState {
     /// For `recovery`: hash of the login state this finish consumed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<String>,
+    /// For `closeOnce`: the one-time secret ids this entry closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<Vec<String>>,
 }
 
 impl UserState {
@@ -184,9 +193,15 @@ impl UserState {
         let bad = || VaultError::frozen("log entry state is malformed");
         match kind {
             "checkpoint" => {
-                let snap: UserState = serde_json::from_value(state.get("snapshot").cloned().ok_or_else(bad)?).map_err(|_| bad())?;
+                let snapshot = state.get("snapshot").ok_or_else(bad)?;
+                let mut snap: UserState = serde_json::from_value(snapshot.clone()).map_err(|_| bad())?;
                 if snap.head != seq - 1 || snap.head_hash != self.head_hash {
                     return Err(VaultError::frozen("checkpoint does not match the log"));
+                }
+                // A predecessor cannot summarize closeOnce. Keep the closures replayed before its checkpoint (K9).
+                if snapshot.get("closedOnce").is_none() {
+                    snap.closed_once = std::mem::take(&mut self.closed_once);
+                    snap.once_pruned_through = self.once_pruned_through;
                 }
                 *self = snap;
             }
@@ -245,6 +260,12 @@ impl UserState {
             "use" => {
                 let uses: Vec<UseState> = serde_json::from_value(state["uses"].clone()).map_err(|_| bad())?;
                 for u in uses {
+                    if u.op == "closeOnce" {
+                        for id in u.closed.unwrap_or_default() {
+                            self.closed_once.insert(id, at);
+                        }
+                        continue;
+                    }
                     if let Some(req) = &u.request_id {
                         if let Some(a) = self.approvals.remove(req) {
                             let exp = a.approval.get("expiresAt").and_then(Value::as_u64).unwrap_or(at + DAY_MS);
@@ -315,6 +336,14 @@ impl UserState {
         s.attempts.retain(|t| t + RECOVERY_LOCK_MS > at);
         s.open_logins.retain(|_, t| *t + crate::opaque::LOGIN_STATE_TTL_MS > at);
         s.consumed.retain(|_, exp| *exp > at);
+        s.closed_once.retain(|_, closed| {
+            let cutoff = closed.saturating_add(crate::once::ONCE_CLOSED_KEEP_MS);
+            if cutoff > at {
+                return true;
+            }
+            s.once_pruned_through = s.once_pruned_through.max(cutoff);
+            false
+        });
         s
     }
 }

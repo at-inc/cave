@@ -241,7 +241,7 @@ async fn run(a: Args) -> Result<(), String> {
             .await
             .map_err(|e| format!("bind {addr}: {:?}", e.kind()))?;
         eprintln!(
-            "cave-parent egress tcp {addr}, {} allowlisted",
+            "cave-parent egress tcp {addr}, {} listed, other public hosts on port 443",
             allow.len()
         );
         tasks.spawn(serve_egress_tcp(l, allow));
@@ -249,7 +249,7 @@ async fn run(a: Args) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     if let (Some(port), Some(allow)) = (a.egress_port, allow) {
         eprintln!(
-            "cave-parent egress vsock any:{port}, {} allowlisted",
+            "cave-parent egress vsock any:{port}, {} listed, other public hosts on port 443",
             allow.len()
         );
         tasks.spawn(async move {
