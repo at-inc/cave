@@ -45,12 +45,16 @@ pub const NOT_ALLOWED: &str = "caller may not call this method";
 /// Authenticated by attestation instead (E2).
 pub const UNSIGNED_METHODS: [&str; 1] = ["forwardKeys"];
 /// Methods that also need a user capability whose `sub` is the body's `userId`.
-pub const CAPABILITY_METHODS: [&str; 10] = [
+pub const CAPABILITY_METHODS: [&str; 14] = [
     "overview",
     "reveal",
     "totp",
     "passkeySign",
     "secretFetch",
+    "itemWrite",
+    "onceReveal",
+    "onceSecretFetch",
+    "closeOnce",
     "cookies",
     "sealCookies",
     "profileKey",
@@ -69,9 +73,10 @@ pub const CAPABILITY_SCOPES: [&str; 4] = ["cloud-vault", "account", "connect", "
 /// `capability refused: scope`.
 pub const SCOPE_METHODS: [(&str, &[&str]); 4] = [
     // 1 h, the cloud browser's extension capability.
-    ("cloud-vault", &["overview", "reveal", "totp", "passkeySign"]),
-    // 5 min, minted for an access-token caller (sealCookies: the access lookup blinds domains with an empty seal).
-    ("account", &["overview", "secretFetch", "sealCookies"]),
+    ("cloud-vault", &["overview", "reveal", "totp", "passkeySign", "onceReveal"]),
+    // 5 min, minted for an access-token caller (sealCookies: the access lookup blinds domains with an empty seal;
+    // closeOnce: the Cloud session's user closes its one-time secrets at the end of a Turn).
+    ("account", &["overview", "secretFetch", "sealCookies", "itemWrite", "onceSecretFetch", "closeOnce"]),
     // 5 min, the CloudComputer DO.
     ("cloud-agent", &["cookies", "sealCookies", "profileKey"]),
     // 5 min, connectors.
@@ -122,8 +127,11 @@ pub const SERVICE_METHODS: [(&str, &[&str]); 3] = [
             "connectorForward",
         ],
     ),
-    // aside-cloud-vault-v2: the Cloud Vault releases.
-    ("cloud-vault", &["overview", "reveal", "totp", "passkeySign", "secretFetch"]),
+    // aside-cloud-vault-v2: the Cloud Vault releases and item writes.
+    (
+        "cloud-vault",
+        &["overview", "reveal", "totp", "passkeySign", "secretFetch", "itemWrite", "onceReveal", "onceSecretFetch", "closeOnce"],
+    ),
     // browser-cloud-agent-v2 (the CloudComputer DO): the cloud peer's cookie jar and the cloud profile key.
     ("cloud-agent", &["cookies", "sealCookies", "profileKey"]),
 ];

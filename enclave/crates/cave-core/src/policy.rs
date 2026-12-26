@@ -14,7 +14,7 @@ pub enum OriginMatch {
     /// The item has no URL to bind to.
     NoUrls,
     Mismatch,
-    /// Not an item release (cookies, profile key, connectors, recovery).
+    /// Not bound to a site: a card, an identity, or not an item release (cookies, profile key, connectors, recovery).
     NotApplicable,
 }
 
@@ -36,6 +36,10 @@ pub struct ReleaseReq {
     pub unbound: bool,
     /// `approvalItemHash` of the row's envelope; approvals must name it.
     pub item_hash: Option<String>,
+    /// A one-time secret's id: refused once a `closeOnce` entry names it (K9).
+    pub once_id: Option<String>,
+    /// Rechecked on every commit attempt, including after queueing or a lost conditional put (K7, G2).
+    pub once_expires_at: Option<u64>,
     /// Release details for the entry body (sealed to the user's log key). Never secrets.
     pub detail: Value,
 }
@@ -75,13 +79,19 @@ pub fn check(st: &UserState, now: u64, req: &ReleaseReq, batch_requests: &[Strin
     if !lease.has_scope(req.scope) {
         return Err(VaultError::no_lease("the lease does not grant this scope"));
     }
+    if req.once_id.as_ref().is_some_and(|id| st.closed_once.contains_key(id)) {
+        return Err(VaultError::forbidden("this one-time secret was closed"));
+    }
+    if let Some(expires) = req.once_expires_at {
+        crate::once::check_expiry(expires, now.max(st.once_pruned_through))?;
+    }
     // 2. The vault is in policy.vaults.
     if let Some(v) = &req.vault_id {
         if !lease.policy.vaults.iter().any(|x| x == v) {
             return Err(VaultError::forbidden("this vault is not in the lease policy"));
         }
     }
-    // 3. The item's URLs match the origin.
+    // 3. The item's URLs match the origin (cards and identities fill anywhere).
     let ask_category = req
         .category
         .as_deref()

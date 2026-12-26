@@ -31,6 +31,7 @@ pub struct MemStore {
     counter: AtomicU64,
     pub fail_puts: AtomicBool,
     pub puts: AtomicU64,
+    pub gets: AtomicU64,
     /// Simulated S3 round trip for puts, so concurrent releases queue up behind one write.
     pub put_delay_ms: AtomicU64,
 }
@@ -101,6 +102,7 @@ impl ObjectStore for MemStore {
     }
 
     async fn get(&self, bucket: &str, key: &str, version_id: Option<&str>) -> Result<Option<Vec<u8>>> {
+        self.gets.fetch_add(1, Ordering::SeqCst);
         let objects = self.objects.lock().unwrap();
         let Some(versions) = objects.get(&(bucket.into(), key.into())) else { return Ok(None) };
         Ok(match version_id {
@@ -299,27 +301,46 @@ impl Device {
         if let Some(o) = payload.as_object_mut() {
             o.entry("category").or_insert_with(|| Value::String(category.into()));
         }
-        let vault_key = keys::hkdf32(&self.root, &format!("vault:{vault_id}"));
         let aad = item::item_aad(vault_id, item_id, 1).unwrap();
-        let mut env = item::encrypt_with_aad(&serde_json::to_vec(&payload).unwrap(), &vault_key, &aad).unwrap();
+        let mut env = item::encrypt_with_aad(&serde_json::to_vec(&payload).unwrap(), &self.vault_key(vault_id, 1), &aad).unwrap();
         env.kv = Some(1);
         env.bind = Some(1);
-        let chain = jcs::to_vec(&json!({"v": 1, "kind": "vault-keys", "vaultId": vault_id,
-            "current": {"kv": 1, "key": b64::encode(*vault_key)}, "earlier": []})).unwrap();
-        let sealed = item::seal_to(&chain, &self.cloud_pub(), "cloud-keyset").unwrap();
         (
             json!({"itemId": item_id, "vaultId": vault_id, "revision": 3, "encryptedPayload": serde_json::to_string(&env).unwrap(),
                    "metadata": {"category": category, "state": "active"}}),
-            json!({"vaultId": vault_id, "accessorType": "cloud", "accessorId": "cloud-keyset",
-                   "encVaultKey": serde_json::to_string(&sealed).unwrap(), "vaultKeySn": 1, "encryptedBy": "cloud-keyset"}),
+            self.access(vault_id, 1),
         )
+    }
+
+    /// A vault's key at version `kv`.
+    pub fn vault_key(&self, vault_id: &str, kv: i64) -> Zeroizing<[u8; 32]> {
+        let version = if kv == 1 { String::new() } else { format!(":{kv}") };
+        keys::hkdf32(&self.root, &format!("vault:{vault_id}{version}"))
+    }
+
+    /// The vault's Cloud access row once it was re-keyed to version `kv`; the chain keeps every earlier key.
+    pub fn access(&self, vault_id: &str, kv: i64) -> Value {
+        let key = |kv: i64| json!({"kv": kv, "key": b64::encode(*self.vault_key(vault_id, kv))});
+        let chain = jcs::to_vec(&json!({"v": 1, "kind": "vault-keys", "vaultId": vault_id, "current": key(kv),
+            "earlier": (1..kv).map(key).collect::<Vec<_>>()})).unwrap();
+        let sealed = item::seal_to(&chain, &self.cloud_pub(), "cloud-keyset").unwrap();
+        json!({"vaultId": vault_id, "accessorType": "cloud", "accessorId": "cloud-keyset",
+               "encVaultKey": serde_json::to_string(&sealed).unwrap(), "vaultKeySn": kv, "encryptedBy": "cloud-keyset"})
+    }
+
+    /// The payload text of an `itemWrite` answer, opened as a device opens the saved row.
+    pub fn open_written(&self, answer: &Value, vault_id: &str, item_id: &str) -> String {
+        let env: item::Envelope = serde_json::from_str(answer["encryptedPayload"].as_str().unwrap()).unwrap();
+        let kv = env.kv.unwrap();
+        assert_eq!((env.bind, &answer["kv"]), (Some(1), &json!(kv)));
+        let aad = item::item_aad(vault_id, item_id, kv).unwrap();
+        String::from_utf8(item::decrypt_with_aad(&env, &self.vault_key(vault_id, kv), &aad).unwrap().to_vec()).unwrap()
     }
 
     /// A legacy unbound item (no AAD, no payload category), as rows look before the migration rewrite.
     pub fn legacy_item(&self, item_id: &str, vault_id: &str, category: &str, payload: Value) -> (Value, Value) {
         let (mut row, access) = self.item(item_id, vault_id, category, Value::Null);
-        let vault_key = keys::hkdf32(&self.root, &format!("vault:{vault_id}"));
-        let env = item::encrypt_data(&serde_json::to_vec(&payload).unwrap(), &vault_key).unwrap();
+        let env = item::encrypt_data(&serde_json::to_vec(&payload).unwrap(), &self.vault_key(vault_id, 1)).unwrap();
         row["encryptedPayload"] = Value::String(serde_json::to_string(&env).unwrap());
         (row, access)
     }

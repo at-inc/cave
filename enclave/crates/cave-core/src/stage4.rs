@@ -2,6 +2,9 @@
 //! follows the same policy and write-ahead log as item releases; nothing secret leaves except what the method is
 //! for (scrubbed HTTPS responses, cookies, the profile volume key).
 
+use std::borrow::Cow;
+use std::ops::Range;
+
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde_json::{json, Map, Value};
@@ -33,6 +36,8 @@ fn plain_release(op: &str, scope: &'static str, lease_id: &str, detail: Value) -
         request_id: None,
         unbound: false,
         item_hash: None,
+        once_id: None,
+        once_expires_at: None,
         detail,
     }
 }
@@ -44,22 +49,82 @@ fn std_b64(text: &str) -> String {
 }
 
 /// Every form an API might echo a secret in: raw, URL-encoded, base64 and base64url.
-fn scrub(text: &str, secrets: &[String]) -> String {
+pub(crate) fn scrub(text: &str, secrets: &[String]) -> String {
+    scrub_values(text, secrets, 4)
+}
+
+pub(crate) fn scrub_values(text: &str, secrets: &[String], min_len: usize) -> String {
+    let forms = secret_forms(secrets, min_len);
+    if min_len == 1 {
+        return scrub_overlaps(text, &forms);
+    }
+    scrub_forms(text, &forms)
+}
+
+fn secret_forms(secrets: &[String], min_len: usize) -> Vec<String> {
     let mut forms: Vec<String> = Vec::new();
-    for s in secrets.iter().filter(|s| s.len() >= 4) {
+    for s in secrets.iter().filter(|s| s.len() >= min_len) {
         let b = std_b64(s);
         let enc: String = url::form_urlencoded::byte_serialize(s.as_bytes()).collect();
         forms.extend([s.clone(), enc, b.clone(), b.trim_end_matches('=').into(), b.trim_end_matches('=').replace('+', "-").replace('/', "_")]);
     }
     forms.sort_by_key(|f| std::cmp::Reverse(f.len()));
     forms.dedup();
-    forms.iter().fold(text.to_string(), |t, f| t.replace(f.as_str(), MASK))
+    forms
 }
 
-struct SecretField {
-    label: String,
-    value: Zeroizing<String>,
-    secret: bool,
+fn scrub_forms(text: &str, forms: &[String]) -> String {
+    let mut redacted = text.to_string();
+    for form in forms {
+        if redacted.contains(form.as_str()) {
+            redacted = redacted.replace(form.as_str(), MASK);
+        }
+    }
+    redacted
+}
+
+/// Find all matches on the original bytes, including overlapping occurrences of the same form.
+fn redaction_spans(text: &str, forms: &[String]) -> Vec<Range<usize>> {
+    let mut ends = Vec::new();
+    for form in forms {
+        let mut offset = 0;
+        while let Some(relative) = text[offset..].find(form.as_str()) {
+            let start = offset + relative;
+            let end = start + form.len();
+            if ends.is_empty() {
+                ends.resize(text.len(), 0);
+            }
+            ends[start] = end.max(ends[start]);
+            offset = start + text[start..].chars().next().expect("nonempty match").len_utf8();
+        }
+    }
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    for (start, end) in ends.into_iter().enumerate().filter(|&(_, end)| end != 0) {
+        if let Some(last) = spans.last_mut().filter(|span| start < span.end) {
+            last.end = last.end.max(end);
+        } else {
+            spans.push(start..end);
+        }
+    }
+    spans
+}
+
+fn scrub_overlaps(text: &str, forms: &[String]) -> String {
+    let mut out = String::new();
+    let mut copied = 0;
+    for span in redaction_spans(text, forms) {
+        out.push_str(&text[copied..span.start]);
+        out.push_str(MASK);
+        copied = span.end;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+pub(crate) struct SecretField {
+    pub(crate) label: String,
+    pub(crate) value: Zeroizing<String>,
+    pub(crate) secret: bool,
 }
 
 fn secret_fields(open: &item::OpenItem) -> Vec<SecretField> {
@@ -128,8 +193,11 @@ fn host_ok(url: &url::Url, hosts: &[String]) -> bool {
     })
 }
 
-/// Fills `{{secret}}`, `{{secret:Label}}`, `{{basic}}`, `{{basic:User:Secret}}` in header values.
-fn fill_headers(headers: &Map<String, Value>, fields: &[SecretField]) -> Result<(Vec<(String, String)>, Vec<String>)> {
+pub(crate) const NO_SECRET_FIELD: &str = "this item has no secret field";
+
+/// Fills `{{secret}}`, `{{secret:Label}}`, `{{basic}}`, `{{basic:User:Secret}}` in header values. `credential` is what
+/// a bare `{{secret}}` sends.
+pub(crate) fn fill_headers(headers: &Map<String, Value>, fields: &[SecretField], credential: Option<String>) -> Result<(Vec<(String, String)>, Vec<String>)> {
     let by_label = |name: &str| -> Result<String> {
         fields
             .iter()
@@ -137,7 +205,6 @@ fn fill_headers(headers: &Map<String, Value>, fields: &[SecretField]) -> Result<
             .map(|f| f.value.to_string())
             .ok_or_else(|| VaultError::invalid(format!("no field \"{name}\" in this item")))
     };
-    let credential = fields.first().filter(|f| f.secret).map(|f| f.value.to_string());
     let mut used = Vec::new();
     let mut out = Vec::new();
     for (name, value) in headers {
@@ -152,7 +219,7 @@ fn fill_headers(headers: &Map<String, Value>, fields: &[SecretField]) -> Result<
             let secret = match kind {
                 "secret" => match label {
                     Some(l) => by_label(l)?,
-                    None => credential.clone().ok_or_else(|| VaultError::invalid("this item has no secret field"))?,
+                    None => credential.clone().ok_or_else(|| VaultError::invalid(NO_SECRET_FIELD))?,
                 },
                 "basic" => {
                     let (u, s) = label.map(|l| l.split_once(':').map(|(a, b)| (Some(a), Some(b))).unwrap_or((Some(l), None))).unwrap_or((None, None));
@@ -162,7 +229,7 @@ fn fill_headers(headers: &Map<String, Value>, fields: &[SecretField]) -> Result<
                     };
                     let secret = match s {
                         Some(s) => by_label(s)?,
-                        None => credential.clone().ok_or_else(|| VaultError::invalid("this item has no secret field"))?,
+                        None => credential.clone().ok_or_else(|| VaultError::invalid(NO_SECRET_FIELD))?,
                     };
                     std_b64(&format!("{user}:{secret}"))
                 }
@@ -185,27 +252,130 @@ fn fill_headers(headers: &Map<String, Value>, fields: &[SecretField]) -> Result<
     Ok((out, used))
 }
 
-fn has_placeholder(text: &str) -> bool {
+pub(crate) fn has_placeholder(text: &str) -> bool {
     let t = text.replace(' ', "");
     t.contains("{{secret") || t.contains("{{basic")
 }
 
-fn response_json(resp: &HttpResponse, url: &str, scrub_with: &[String]) -> Value {
-    let text = String::from_utf8_lossy(&resp.body).to_string();
+pub(crate) fn request_body(init: &Value) -> Option<String> {
+    match &init["body"] {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+fn is_json(text: &str) -> bool {
+    serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
+}
+
+/// Rewrite only matching JSON tokens, keeping the spelling of unrelated values, especially large numbers.
+fn scrub_response_body(text: &str, forms: &[String]) -> String {
+    let json = is_json(text);
+    let masked_body = || if json { Value::String(MASK.into()).to_string() } else { MASK.into() };
+    let mut raw_spans = redaction_spans(text, forms).into_iter().peekable();
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        let (end, decoded) = match c {
+            '"' => {
+                let mut escaped = false;
+                let Some(end) = chars.by_ref().find_map(|(i, c)| {
+                    if escaped {
+                        escaped = false;
+                        return None;
+                    }
+                    escaped = c == '\\';
+                    (c == '"').then_some(i + 1)
+                }) else {
+                    break;
+                };
+                let Ok(decoded) = serde_json::from_str::<Cow<'_, str>>(&text[start..end]) else {
+                    continue;
+                };
+                (end, decoded)
+            }
+            '-' | '0'..='9' | 't' | 'f' | 'n' if json => {
+                while chars.next_if(|&(_, c)| !matches!(c, ' ' | '\t' | '\r' | '\n' | ',' | ']' | '}')).is_some() {}
+                let end = chars.peek().map_or(text.len(), |&(i, _)| i);
+                (end, Cow::Borrowed(&text[start..end]))
+            }
+            _ => continue,
+        };
+        let quote = usize::from(c == '"');
+        let contents = start + quote..end - quote;
+        let mut raw_echo_in_token = false;
+        while let Some(span) = raw_spans.next_if(|span| span.start < end) {
+            if !json && span.end <= start {
+                continue;
+            }
+            if span.start < contents.start || span.end > contents.end {
+                return masked_body();
+            }
+            raw_echo_in_token = true;
+        }
+        let source_differs = text[contents] != decoded;
+        if !raw_echo_in_token && !source_differs {
+            continue;
+        }
+        let redacted = if raw_echo_in_token && source_differs {
+            // Source bytes and decoded bytes have different offsets here. Mask the entire token.
+            MASK.into()
+        } else {
+            scrub_overlaps(&decoded, forms)
+        };
+        if redacted != decoded {
+            out.push_str(&text[copied..start]);
+            out.push_str(&Value::String(redacted).to_string());
+            copied = end;
+        }
+    }
+    if json && raw_spans.next().is_some() {
+        return masked_body();
+    }
+    out.push_str(&text[copied..]);
+    // Scrub plain text outside quoted strings, and check the completed output once more.
+    let redacted = scrub_overlaps(&out, forms);
+    if json && !is_json(&redacted) {
+        return masked_body();
+    }
+    redacted
+}
+
+fn response_json(resp: &HttpResponse, url: &str, secrets: &[String], once: bool) -> Value {
+    let forms = secret_forms(secrets, if once { 1 } else { 4 });
+    let redact = |text: &str| {
+        if once {
+            scrub_overlaps(text, &forms)
+        } else {
+            scrub_forms(text, &forms)
+        }
+    };
+    let text = String::from_utf8_lossy(&resp.body);
+    // Match complete echoes before truncating a one-time response, including echoes at the boundary.
+    let text = if once {
+        scrub_response_body(&text, &forms)
+    } else {
+        text.into_owned()
+    };
     let body = if text.len() > MAX_BODY_CHARS {
         let cut = (0..=MAX_BODY_CHARS).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
         format!("{}\n...[truncated {} chars]", &text[..cut], text.len() - cut)
     } else {
         text
     };
-    let headers: Map<String, Value> = resp.headers.iter().map(|(k, v)| (k.clone(), Value::String(scrub(v, scrub_with)))).collect();
+    let headers: Map<String, Value> = resp.headers.iter()
+        .filter(|(k, _)| !once || redact(k) == *k)
+        .map(|(k, v)| (k.clone(), Value::String(redact(v))))
+        .collect();
     json!({
         "ok": (200..300).contains(&resp.status),
         "status": resp.status,
         "statusText": "",
-        "url": scrub(url, scrub_with),
+        "url": redact(url),
         "headers": headers,
-        "body": scrub(&body, scrub_with),
+        "body": if once { body } else { redact(&body) },
     })
 }
 
@@ -490,11 +660,7 @@ impl Node {
         if hosts.is_empty() {
             return refuse("This key has no website or hostname in Aside Vault, so secretFetch can't tell where it may be sent.");
         }
-        let body_text = match &init["body"] {
-            Value::Null => None,
-            Value::String(s) => Some(s.clone()),
-            other => Some(other.to_string()),
-        };
+        let body_text = request_body(init);
         if has_placeholder(raw_url) || body_text.as_deref().is_some_and(has_placeholder) {
             return refuse("{{secret}} only works in request headers, not in the URL or body.");
         }
@@ -502,7 +668,8 @@ impl Node {
         let fields = secret_fields(&open);
         let mut secrets: Vec<String> = fields.iter().filter(|f| f.secret).map(|f| f.value.to_string()).collect();
         let empty = Map::new();
-        let (mut headers, used) = match fill_headers(init["headers"].as_object().unwrap_or(&empty), &fields) {
+        let credential = fields.first().filter(|f| f.secret).map(|f| f.value.to_string());
+        let (headers, used) = match fill_headers(init["headers"].as_object().unwrap_or(&empty), &fields, credential) {
             Ok(x) => x,
             Err(e) => return refuse(&scrub(&e.message, &secrets)),
         };
@@ -511,12 +678,8 @@ impl Node {
         if m == OriginMatch::Mismatch {
             return refuse(&format!("This key is saved for {}, so it can't be sent to {}.", hosts.join(", "), url.host_str().unwrap_or("")));
         }
-        if body_text.is_some() && !init["body"].is_string() && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
-            headers.push(("content-type".into(), "application/json".into()));
-        }
-        let method = init["method"].as_str().map(str::to_ascii_uppercase).unwrap_or_else(|| if body_text.is_some() { "POST".into() } else { "GET".into() });
         let origin = url.origin().ascii_serialization();
-        let mut req = ReleaseReq {
+        let req = ReleaseReq {
             op: "secretFetch".into(),
             scope: "vault",
             lease_id: lease.lease_id.clone(),
@@ -528,13 +691,43 @@ impl Node {
             request_id: body["requestId"].as_str().map(str::to_string),
             unbound: open.trusted_category().is_none(),
             item_hash: Some(open.item_hash.clone()),
+            once_id: None,
+            once_expires_at: None,
             detail: json!({"kind": "secretFetch", "itemId": open.row.id, "origin": origin, "session": body.get("session"), "capability": body.get("capability")}),
         };
+        self.send_released(&user, req, &url, init, body_text, headers, &secrets).await
+    }
+
+    /// The end of every secret fetch: default content type and method, the write-ahead release (G1), then one
+    /// request whose answer is scrubbed of every secret. A redirect is an answer like any other, so the secret goes to
+    /// no second place.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn send_released(
+        &self,
+        user: &str,
+        mut req: ReleaseReq,
+        url: &url::Url,
+        init: &Value,
+        body_text: Option<String>,
+        mut headers: Vec<(String, String)>,
+        secrets: &[String],
+    ) -> Result<Value> {
+        // As in the desktop's `fetch`: behind a shared front end this header picks the site, whatever host was checked.
+        headers.retain(|(name, _)| !name.eq_ignore_ascii_case("host"));
+        if body_text.is_some() && !init["body"].is_string() && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+            headers.push(("content-type".into(), "application/json".into()));
+        }
+        let method = init["method"].as_str().map(str::to_ascii_uppercase).unwrap_or_else(|| if body_text.is_some() { "POST".into() } else { "GET".into() });
         req.detail["method"] = Value::String(method.clone());
-        self.commit_release(&user, req).await?;
+        let once_expires_at = req.once_expires_at;
+        self.commit_release(user, req).await?;
+        // The parent can delay the write acknowledgement until after the one-time envelope expires.
+        if let Some(expires) = once_expires_at {
+            crate::once::check_expiry(expires, self.now()?)?;
+        }
         match self.https(&method, url.as_str(), headers, body_text.unwrap_or_default().into_bytes()).await {
-            Ok(resp) => Ok(json!({"response": response_json(&resp, url.as_str(), &secrets)})),
-            Err(e) => Ok(json!({"error": scrub(&e.message, &secrets)})),
+            Ok(resp) => Ok(json!({"response": response_json(&resp, url.as_str(), secrets, once_expires_at.is_some())})),
+            Err(e) => Ok(json!({"error": scrub_values(&e.message, secrets, if once_expires_at.is_some() { 1 } else { 4 })})),
         }
     }
 
@@ -746,7 +939,7 @@ impl Node {
         if resp.status == 401 && rotated.is_none() && grant["refreshToken"].is_null() {
             return Ok(json!({"revoked": true}));
         }
-        let r = response_json(&resp, url.as_str(), &secrets_list);
+        let r = response_json(&resp, url.as_str(), &secrets_list, false);
         let mut out = json!({"response": {"status": r["status"], "headers": r["headers"], "body": r["body"]}});
         if let Some(b) = rotated {
             out["grant"] = json!({"blob": b});
@@ -778,6 +971,44 @@ mod tests {
         c["sourcePort"] = json!(443);
         c["sourceScheme"] = json!("https");
         assert!(canonical_cookie(&c).is_err());
+    }
+
+    #[test]
+    fn k7_once_response_redacts_short_echoes_and_header_names() {
+        let resp = HttpResponse {
+            status: 200,
+            headers: vec![("x-314".into(), "ok".into()), ("x-echo".into(), "314".into())],
+            body: b"echo 314 and MzE0".to_vec(),
+        };
+        let out = response_json(&resp, "https://example.com/", &["314".into()], true);
+        assert_eq!(out["headers"], json!({"x-echo": MASK}));
+        assert_eq!(out["body"], "echo [secret] and [secret]");
+    }
+
+    #[test]
+    fn k7_once_response_redacts_decoded_json() {
+        let resp = HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: br#"{ "balance": 100000000000000000001, "nested": [{"echo":"\u006bey","\u006bey":false,"count":12345,"ok":true}] }"#.to_vec(),
+        };
+        let out = response_json(&resp, "https://example.com/", &["key".into(), "123".into(), "true".into()], true);
+        let body = out["body"].as_str().unwrap();
+        assert!(is_json(body));
+        assert_eq!(body, r#"{ "balance": 100000000000000000001, "nested": [{"echo":"[secret]","[secret]":false,"count":"[secret]45","ok":"[secret]"}] }"#);
+    }
+
+    #[test]
+    fn k7_once_response_scrubs_raw_text_after_decoded_json() {
+        let resp = HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: br#"{"first":"\u006bey","second":"example","third":true}"#.to_vec(),
+        };
+        let secrets = ["key".into(), "example".into(), "example\",\"third".into()];
+        let out = response_json(&resp, "https://example.com/", &secrets, true);
+        assert_eq!(out["body"], r#""[secret]""#);
+        assert_eq!(scrub_values("ababa", &["aba".into()], 1), MASK);
     }
 
     #[test]

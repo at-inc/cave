@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 use cave_core::traits::{hex, unhex};
-use cave_core::{attest, b64, item, jcs, keys, log, release};
+use cave_core::{attest, b64, item, jcs, keys, log, once, release};
 
 fn vectors() -> Value {
     let path = std::env::var("ASIDE_VAULT_VECTORS")
@@ -326,4 +326,25 @@ fn bound_items_and_approval_item_hash() {
     assert!(item::decrypt_with_aad(&env, &h32(&b["key"]), &other).is_err());
     let a = &v["approval"]["approval"];
     assert_eq!(s(&a["itemHash"]), item::approval_item_hash(&env).unwrap());
+}
+
+#[test]
+fn once_envelope_opens_with_the_cloud_keyset() {
+    let v = need!();
+    let o = &v["once"];
+    let sealed = once::parse_sealed(s(&o["sealed"])).unwrap();
+    assert_eq!(s(&o["info"]).as_bytes(), once::HPKE_INFO_ONCE);
+    assert_eq!(String::from_utf8(jcs::to_vec(&o["header"]).unwrap()).unwrap(), s(&o["aadInput"]));
+    assert_eq!(once::cloud_keyset_id(&h32(&o["cloudKeysetPub"])), sealed.header.keyset_id);
+    assert_eq!(hex(&keys::x25519_public(&h32(&o["cloudKeysetPriv"]))), s(&o["cloudKeysetPub"]));
+    assert_eq!(sealed.hash, s(&o["itemHash"]));
+    let fields = sealed.open(&h32(&o["cloudKeysetPriv"])).unwrap();
+    let plain: Value = serde_json::from_str(s(&o["fieldsPlaintext"])).unwrap();
+    for (k, val) in plain["fields"].as_object().unwrap() {
+        assert_eq!(fields[k].as_str(), s(val));
+    }
+    assert_eq!(fields.len(), plain["fields"].as_object().unwrap().len());
+    let at = sealed.header.issued_at;
+    sealed.check(s(&o["header"]["userId"]), at).unwrap();
+    assert!(sealed.check(s(&o["header"]["userId"]), sealed.header.expires_at).is_err());
 }

@@ -10,6 +10,7 @@ use crate::b64;
 use crate::error::{Code, Result, VaultError};
 use crate::jcs;
 use crate::keys;
+use crate::once::{ONCE_CLOSED_KEEP_MS, ONCE_ISSUE_SKEW_MS};
 use crate::state::{UserState, GENESIS_PREV};
 use crate::traits::{ObjectStore, PutOutcome};
 use crate::types::{log_key, log_prefix, CHECKPOINT_EVERY};
@@ -141,16 +142,37 @@ pub fn open_state(entry: &Value, state_secret: &[u8; 32]) -> Result<Value> {
     serde_json::from_slice(&plain).map_err(|_| frozen("entry state is not JSON"))
 }
 
-/// Cold load (spec §5 State.2): list everything, then read from the latest checkpoint to the head (concurrently).
-pub async fn load(store: &std::sync::Arc<dyn ObjectStore>, bucket: &str, user_id: &str, keys: &LogKeys<'_>) -> Result<UserState> {
+/// Cold load (spec §5 State.2): list everything, then replay from the latest checkpoint that tells which one-time secrets
+/// are closed. One written by a release without `closeOnce` does not, so the entries before it are replayed too (K9),
+/// back to a checkpoint so old that every secret closed before it has expired. `now` is the enclave clock.
+pub async fn load(store: &std::sync::Arc<dyn ObjectStore>, bucket: &str, user_id: &str, keys: &LogKeys<'_>, now: u64) -> Result<UserState> {
     let (head, ids) = list(&**store, bucket, user_id).await?;
     let verify = keys.signing.verifying_key();
-    let start = if head >= CHECKPOINT_EVERY { head / CHECKPOINT_EVERY * CHECKPOINT_EVERY } else { 1 };
-    let wanted: Vec<(u64, String)> = (start..=head).map(|seq| (seq, ids[seq as usize - 1].clone())).collect();
-    let fetched = fetch_all(store, bucket, user_id, &wanted).await?;
     let mut state = UserState::empty();
-    for ((seq, _), bytes) in wanted.iter().zip(fetched) {
-        let seq = *seq;
+    let (mut start, mut end) = (if head >= CHECKPOINT_EVERY { head / CHECKPOINT_EVERY * CHECKPOINT_EVERY } else { 1 }, head);
+    let mut fetched: Vec<Vec<u8>> = Vec::new();
+    loop {
+        let wanted: Vec<(u64, String)> = (start..=end).map(|seq| (seq, ids[seq as usize - 1].clone())).collect();
+        let mut older = fetch_all(store, bucket, user_id, &wanted).await?;
+        older.append(&mut fetched);
+        fetched = older;
+        if start == 1 {
+            break;
+        }
+        let checkpoint = verify_entry(fetched[0].clone(), user_id, start, &verify)?;
+        if open_state(&checkpoint.value, keys.state_secret)?["snapshot"].get("closedOnce").is_some() {
+            break;
+        }
+        // An earlier entry's time may be a little later than this one's: replicas' clocks differ.
+        let expired = checkpoint.value["at"].as_u64().unwrap_or(u64::MAX).saturating_add(ONCE_CLOSED_KEEP_MS + ONCE_ISSUE_SKEW_MS);
+        if expired <= now {
+            // The next checkpoint repeats this, for a replica whose clock is behind ours.
+            state.once_pruned_through = expired;
+            break;
+        }
+        (start, end) = ((start - CHECKPOINT_EVERY).max(1), start - 1);
+    }
+    for (seq, bytes) in (start..).zip(fetched) {
         let entry = verify_entry(bytes, user_id, seq, &verify)?;
         let prev = entry.value["prev"].as_str().unwrap_or("");
         if seq == start {
