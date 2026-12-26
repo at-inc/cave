@@ -87,7 +87,8 @@ pub struct HttpResponse {
     pub body: Vec<u8>,
 }
 
-/// HTTPS from inside the enclave (TLS terminates in the enclave). The core checks hosts before calling.
+/// HTTPS from inside the enclave (TLS terminates in the enclave). The core checks hosts before calling. Redirects come
+/// back as they are. An error is for the agent: it names the host and carries nothing else of the request.
 #[async_trait]
 pub trait Egress: Send + Sync {
     async fn send(&self, req: HttpRequest) -> Result<HttpResponse>;

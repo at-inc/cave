@@ -120,7 +120,11 @@ fn ingress_and_egress_over_tcp_dev_paths() {
         b"\x16\x03\x01hello"
     );
 
-    // Egress: not allowlisted, too long, no newline -> closed with no bytes.
+    // Egress: outside the allowlist, a name that is this machine, an address and another port are all
+    // closed with no bytes. So are a line that is too long and one without an end.
+    assert!(refused(egress, b"localhost:443\ndata"));
+    assert!(refused(egress, b"8.8.8.8:443\ndata"));
+    assert!(refused(egress, b"example.com:80\ndata"));
     assert!(refused(egress, b"127.0.0.1:1\ndata"));
     assert!(refused(egress, &[b'a'; 400]));
     assert!(refused(egress, b"127.0.0.1"));

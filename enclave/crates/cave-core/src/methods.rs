@@ -10,10 +10,11 @@ use zeroize::Zeroizing;
 use crate::b64;
 use crate::epoch;
 use crate::error::{Code, Result, VaultError};
-use crate::item::{self, AccessRow, ItemRow, OpenItem};
+use crate::item::{self, AccessRow, ItemRow, OpenItem, Plain};
 use crate::jcs;
 use crate::keys;
 use crate::log::{self, NewEntry};
+use crate::masked;
 use crate::node::{LeaseSecrets, Node, Pending, UserCtx, UserSlot};
 use crate::opaque;
 use crate::policy::{self, OriginMatch, ReleaseReq};
@@ -36,6 +37,11 @@ pub(crate) async fn dispatch(node: &Node, method: &str, body: Value) -> Result<V
         "totp" => node.totp(&body).await,
         "passkeySign" => node.passkey_sign(&body).await,
         "secretFetch" => node.secret_fetch(&body).await,
+        // The body carries the secrets the caller saves.
+        "itemWrite" => node.item_write(&Plain::new(body)).await,
+        "onceReveal" => node.once_reveal(&body).await,
+        "onceSecretFetch" => node.once_secret_fetch(&body).await,
+        "closeOnce" => node.close_once(&body).await,
         "cookies" => node.cookies(&body).await,
         "sealCookies" => node.seal_cookies(&body).await,
         "profileKey" => node.profile_key(&body).await,
@@ -122,7 +128,7 @@ impl Node {
                 Ok(()) => Ok(()),
             };
         }
-        match log::load(&self.env.store, &self.cfg.log_bucket, user, &self.log_keys()).await {
+        match log::load(&self.env.store, &self.cfg.log_bucket, user, &self.log_keys(), self.now()?).await {
             Ok(st) => {
                 ctx.state = Some(st);
                 Ok(())
@@ -407,7 +413,7 @@ impl Node {
     }
 
     /// The user's state. `fresh`: caught up with other replicas first (challenge heads, refusals).
-    async fn snapshot_of(&self, user: &str, fresh: bool) -> Result<UserState> {
+    pub(crate) async fn snapshot_of(&self, user: &str, fresh: bool) -> Result<UserState> {
         let slot = self.slot(user);
         let mut ctx = slot.ctx.lock().await;
         if fresh {
@@ -876,32 +882,51 @@ impl Node {
             request_id: body.get("requestId").and_then(Value::as_str).map(str::to_string),
             unbound: open.trusted_category().is_none(),
             item_hash: Some(open.item_hash.clone()),
+            once_id: None,
+            once_expires_at: None,
             detail,
         }
     }
 
     fn url_match(open: &OpenItem, origin: &str) -> OriginMatch {
-        let urls = open.urls();
+        // A card pays at any checkout and an identity fills any sign-up form, so a saved URL does not bind them (the
+        // desktop's `agentMayFill`). Bound payloads only (F6).
+        if matches!(open.trusted_category(), Some(item::CATEGORY_CARD | item::CATEGORY_IDENTITY)) {
+            return OriginMatch::NotApplicable;
+        }
         let passkey = open.passkeys().iter().any(|p| p["rpId"].as_str().is_some_and(|rp| item::passkey_origin_ok(origin, rp)));
-        if urls.iter().any(|u| item::url_matches(origin, u)) || passkey {
+        if open.urls().iter().any(|u| item::url_matches(origin, u)) || passkey {
             OriginMatch::Matched
-        } else if urls.is_empty() {
+        } else if !open.has_urls() {
             OriginMatch::NoUrls
         } else {
             OriginMatch::Mismatch
         }
     }
 
-    /// Title, username and URLs of the lease vaults' items. Logged and rate-limited like a release.
+    /// Whether `reveal` gives the item's password out on any page at all.
+    fn fills_anywhere(open: &OpenItem) -> bool {
+        let sites = open.urls().into_iter().map(|url| item::normalize_uri(&url));
+        let passkeys = open.passkeys().into_iter().filter_map(|p| Some(format!("https://{}", p["rpId"].as_str()?)));
+        sites.chain(passkeys).chain([String::new()]).any(|origin| Self::url_match(open, &origin) != OriginMatch::Mismatch)
+    }
+
+    /// Title, username, URLs and the masked payload (`masked.rs`) of the lease vaults' items, and with `vaults` the
+    /// names of those vaults. Logged like a release.
     async fn overview(&self, body: &Value) -> Result<Value> {
         let user = user_of(body)?;
         let rows = body.get("rows").and_then(Value::as_array).ok_or_else(|| VaultError::invalid("missing rows"))?;
-        if rows.len() > 5000 {
+        let vaults = match body.get("vaults") {
+            None => None,
+            Some(v) => Some(v.as_array().ok_or_else(|| VaultError::invalid("vaults must be a list"))?),
+        };
+        if rows.len() > 5000 || vaults.is_some_and(|v| v.len() > 5000) {
             return Err(VaultError::invalid("too many rows"));
         }
         let now = self.now()?;
         let (st, _, first) = self.pick(&user, now, "vault", None).await?;
         let mut items = Vec::new();
+        let mut mask_budget = masked::MAX_OVERVIEW_MASKS;
         for r in rows {
             let Ok(row) = ItemRow::from_value(&r["itemRow"]) else { continue };
             let Ok((lease_v, lease)) = policy::pick_lease(&st, now, "vault", Some(&row.vault_id)) else { continue };
@@ -910,9 +935,32 @@ impl Node {
             let Ok(access) = AccessRow::from_value(&r["accessRow"]) else { continue };
             if let Ok(open) = item::open_item(&row, &access, k) {
                 if open.row.state == "active" {
-                    items.push(open.overview());
+                    let mut entry = open.overview();
+                    if let Some(item) = masked::mask_item(&open.payload, &mut mask_budget) {
+                        entry["item"] = item;
+                    }
+                    items.push(entry);
                 }
             }
+        }
+        // One that is not the lease's, or does not open, is left out like an item.
+        let mut names = Vec::new();
+        for v in vaults.into_iter().flatten() {
+            let Some(id) = v["vaultId"].as_str() else { continue };
+            let Ok((lease_v, lease)) = policy::pick_lease(&st, now, "vault", Some(id)) else { continue };
+            let secrets = self.lease_secrets(&user, &lease_v, &lease, now).await?;
+            let Some(k) = secrets.cloud_keyset_priv.as_ref() else { continue };
+            let Ok(access) = AccessRow::from_value(&v["accessRow"]) else { continue };
+            if let Ok(name) = item::vault_name(&v["encryptedPayload"], &access, id, k) {
+                names.push(json!({"id": id, "name": name}));
+            }
+        }
+        let mut detail = json!({"kind": "overview", "items": items.len(), "session": body.get("session").cloned().unwrap_or(Value::Null),
+            "capability": body.get("capability").cloned().unwrap_or(Value::Null)});
+        let mut answer = json!({"items": items});
+        if vaults.is_some() {
+            detail["vaultNames"] = names.len().into();
+            answer["vaults"] = names.into();
         }
         let req = ReleaseReq {
             op: "overview".into(),
@@ -926,11 +974,130 @@ impl Node {
             request_id: None,
             unbound: false,
             item_hash: None,
-            detail: json!({"kind": "overview", "items": items.len(), "session": body.get("session").cloned().unwrap_or(Value::Null),
-                "capability": body.get("capability").cloned().unwrap_or(Value::Null)}),
+            once_id: None,
+            once_expires_at: None,
+            detail,
         };
         self.commit_release(&user, req).await?;
-        Ok(json!({"items": items}))
+        Ok(answer)
+    }
+
+    /// Writes one item's content for Cloud (K4b): `item` is the whole payload, with a mask for every stored value the
+    /// caller does not have. An update names the row it edited by hash; without a row it is a new item. The answer is
+    /// the bound envelope under the vault's current key, which the API saves against `baseRevision`.
+    async fn item_write(&self, body: &Value) -> Result<Value> {
+        let user = user_of(body)?;
+        let item = body.get("item").ok_or_else(|| VaultError::invalid("missing item"))?;
+        // The enclave cannot see the row's state, so a caller that trashes the item says so, for the log only.
+        let trash = match body.get("change") {
+            None => false,
+            Some(v) if v == "trash" => true,
+            Some(_) => return Err(VaultError::invalid("change must be trash")),
+        };
+        let Some(row) = body.get("itemRow").filter(|row| !row.is_null()) else {
+            return self.item_create(&user, item, trash, body).await;
+        };
+        // First everything that needs nothing saved. What is refused after it depends on what the overview shows.
+        let item_hash = str_field(body, "itemHash")?;
+        let same = match body.get("ifSame") {
+            None => None,
+            Some(same) => {
+                let other = same.get("item").ok_or_else(|| VaultError::invalid("missing ifSame.item"))?;
+                Some((str_field(same, "mask")?, str_field(same, "value")?, other))
+            }
+        };
+        let parsed = ItemRow::from_value(row)?;
+        for item in [Some(item), same.map(|(_, _, other)| other)].into_iter().flatten() {
+            masked::check_item(item, Some(&parsed))?;
+        }
+        let (lease, open) = self.open_for(&user, row, &body["accessRow"]).await?;
+        let named = |key: &str, id: &str| body.get(key).is_none_or(|v| v == id);
+        if !named("itemId", &open.row.id) || !named("vaultId", &open.row.vault_id) {
+            return Err(VaultError::invalid("itemRow is another item"));
+        }
+        if item_hash != open.item_hash {
+            return Err(VaultError::invalid("item changed"));
+        }
+        if open.row.state != "active" {
+            return Err(VaultError::not_found("item is not active"));
+        }
+        let shown = masked::mask_item(&open.payload, &mut { masked::MAX_MASKS }).ok_or_else(|| VaultError::invalid("item is too large"))?;
+        let edited = |item: &Value| -> Result<Plain> {
+            if item.get("category") != shown.get("category") {
+                return Err(VaultError::invalid("an item's category cannot change"));
+            }
+            if !item::same_sites(&shown, item) {
+                return Err(VaultError::invalid("an item's sites cannot change here"));
+            }
+            masked::unmask_item(item, &open.payload)
+        };
+        let mut next = edited(item)?;
+        // Only the enclave can tell that a password the caller sent is the one already saved. Both items are checked in
+        // full either way. The caller can tell which was written, since they differ in length. It learns no more than
+        // `reveal` tells it, so a password that `reveal` gives to no page counts as another one.
+        if let Some((mask, value, other)) = same {
+            let kept = edited(other)?;
+            if masked::is_saved_password(&open.payload, mask, value, item, other)? && Self::fills_anywhere(&open) {
+                next = kept;
+            }
+        }
+        let payload = masked::payload_text(&next)?;
+        let answer = json!({
+            "encryptedPayload": item::seal_payload(&payload, &open.vault_key, &open.row.vault_id, &open.row.id, open.current_kv)?,
+            "baseRevision": open.row.revision.unwrap_or(0),
+            "kv": open.current_kv,
+        });
+        let change = if trash { "trash" } else { "update" };
+        let req = self.item_release("itemWrite", &lease, &open, None, OriginMatch::NotApplicable, body, json!({"change": change}));
+        self.commit_release(&user, req).await?;
+        Ok(answer)
+    }
+
+    /// A new item: nothing stored, so nothing to restore, and nothing is released. The lease must cover the vault.
+    async fn item_create(&self, user: &str, item: &Value, trash: bool, body: &Value) -> Result<Value> {
+        if trash || body.get("ifSame").is_some() || body.get("itemHash").is_some() {
+            return Err(VaultError::invalid("missing itemRow"));
+        }
+        let (vault_id, item_id) = (str_field(body, "vaultId")?, str_field(body, "itemId")?);
+        if item_id.is_empty() || item_id.len() > 128 {
+            return Err(VaultError::invalid("bad itemId"));
+        }
+        masked::check_item(item, None)?;
+        let now = self.now()?;
+        let (_, lease_v, lease) = self.pick(user, now, "vault", Some(vault_id)).await?;
+        let secrets = self.lease_secrets(user, &lease_v, &lease, now).await?;
+        let k = secrets.cloud_keyset_priv.as_ref().ok_or_else(|| VaultError::no_lease("the lease carries no vault key"))?;
+        let (kv, key) = item::open_vault(&AccessRow::from_value(&body["accessRow"])?, vault_id, k)?;
+        // Without one in the bound payload every later use would ask (F6).
+        if !item["category"].is_string() {
+            return Err(VaultError::invalid("missing item.category"));
+        }
+        let answer = json!({
+            "encryptedPayload": item::seal_payload(&masked::payload_text(item)?, &key, vault_id, item_id, kv)?,
+            "baseRevision": 0,
+            "kv": kv,
+        });
+        let req = ReleaseReq {
+            op: "itemWrite".into(),
+            scope: "vault",
+            lease_id: lease.lease_id.clone(),
+            vault_id: Some(vault_id.into()),
+            item_id: Some(item_id.into()),
+            // `askCategories` guards what is saved; a new card hands nothing out.
+            category: None,
+            origin: None,
+            origin_match: OriginMatch::NotApplicable,
+            request_id: body.get("requestId").and_then(Value::as_str).map(str::to_string),
+            unbound: false,
+            item_hash: None,
+            once_id: None,
+            once_expires_at: None,
+            detail: json!({"kind": "itemWrite", "itemId": item_id, "change": "create", "origin": null,
+                "session": body.get("session").cloned().unwrap_or(Value::Null),
+                "capability": body.get("capability").cloned().unwrap_or(Value::Null)}),
+        };
+        self.commit_release(user, req).await?;
+        Ok(answer)
     }
 
     async fn reveal(&self, body: &Value) -> Result<Value> {

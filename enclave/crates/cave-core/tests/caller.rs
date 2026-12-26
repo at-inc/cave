@@ -357,8 +357,8 @@ fn capability_claims_are_checked() {
 fn capability_scope_binds_methods() {
     let now_s = T0 / 1000;
     let table: [(&str, &[&str]); 4] = [
-        ("cloud-vault", &["overview", "reveal", "totp", "passkeySign"]),
-        ("account", &["overview", "secretFetch", "sealCookies"]),
+        ("cloud-vault", &["overview", "reveal", "totp", "passkeySign", "onceReveal"]),
+        ("account", &["overview", "secretFetch", "sealCookies", "itemWrite", "onceSecretFetch", "closeOnce"]),
         ("cloud-agent", &["cookies", "sealCookies", "profileKey"]),
         ("connect", &["connectorConnect", "connectorForward"]),
     ];
