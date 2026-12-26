@@ -41,7 +41,7 @@ export {
 } from './crypto.js';
 export { leafHash, nodeHash, verifyInclusion } from './merkle.js';
 export type { TrustedLog } from './checkpoint.js';
-export { verifyCheckpoint } from './checkpoint.js';
+export { REKOR_V1_SERVICE, verifyCheckpoint } from './checkpoint.js';
 export type { ThresholdResult } from './threshold.js';
 export { countThreshold } from './threshold.js';
 export { checkRekor, entrySigner, isEntryFor, pemFromSpki, pointFromPem } from './rekor.js';

@@ -675,6 +675,70 @@ async fn e2_successor_boots_from_predecessor_and_serves_the_same_log() {
     assert_eq!(again.signing_pub(), v1.signing_pub());
 }
 
+/// The same approved log key signs two different tree IDs. Both nodes keep the original trust bytes.
+#[tokio::test]
+async fn e2_rekor_rollover_forwards_and_reopens_the_same_vault() {
+    use cave_core::release::dev;
+    use p256::ecdsa::signature::hazmat::PrehashSigner;
+    use shipside_verify::primitives::{base64_encode, hex_decode, hex_encode, SPKI_PREFIX};
+
+    // Keep the exact dev log for the existing staging targets. Only the new test service logs releases.
+    const LOG_KEY: &str = "test-rekor";
+    let pin = |entry: Value| {
+        let mut root: Value = serde_json::from_slice(dev::STAGING_ROOT).unwrap();
+        root["x-shipside"]["logs"].as_array_mut().unwrap().push(entry);
+        Trust::new(&cave_core::jcs::to_vec(&root).unwrap(), dev::CHANNEL).unwrap()
+    };
+    let point = hex_encode(&dev::point(LOG_KEY));
+    let exact = pin(json!({"origin": "rekor.sigstore.dev - 1", "public": point}));
+    let service = pin(json!({"rekorV1": "rekor.sigstore.dev", "public": point}));
+    let bundle = |seq: u64, predecessors: &[[u8; 32]], tree: u64, key: &str| {
+        let mut b: Value = serde_json::from_slice(&dev::bundle(seq, &dev_pcrs(seq), predecessors)).unwrap();
+        let proof = &mut b["release"]["rekor"];
+        let root = hex_decode(proof["rootHash"].as_str().unwrap()).unwrap();
+        let text = format!("rekor.sigstore.dev - {tree}\n1\n{}\n", base64_encode(&root));
+        let mut spki = SPKI_PREFIX.to_vec();
+        spki.extend_from_slice(&dev::point(key));
+        let mut sig = keys::sha256(&spki)[..4].to_vec();
+        let der: p256::ecdsa::Signature = dev::key(key).sign_prehash(&keys::sha256(text.as_bytes())).unwrap();
+        sig.extend_from_slice(der.to_der().as_bytes());
+        let note = format!("{text}\n— rekor.sigstore.dev {}\n", base64_encode(&sig));
+        proof["checkpoint"] = json!(base64_encode(note.as_bytes()));
+        proof["logIndex"] = json!(seq - 1);
+        serde_json::to_vec(&b).unwrap()
+    };
+    let cfg = |seq, bytes: &[u8]| Config {
+        release: release::verify(bytes, &service, T0).unwrap(),
+        trust: service.clone(),
+        ..World::cfg(seq)
+    };
+    let w = World::new();
+    let first = bundle(1, &[], 1, LOG_KEY);
+    let old = release::verify(&first, &exact, T0).unwrap();
+    let giver = Node::boot(w.env(1), cfg(1, &first), Boot::Genesis).await.unwrap();
+    let device = Device::new(USER, 1);
+    setup(&giver, &device).await;
+
+    let second = bundle(2, &[old.id], 4550998590437189948, LOG_KEY);
+    let wrong_key = bundle(2, &[old.id], 4550998590437189948, "unapproved");
+    for err in [release::verify(&second, &exact, T0), release::verify(&wrong_key, &service, T0)] {
+        let e = err.unwrap_err();
+        assert_eq!(e.code, Code::Forbidden);
+        assert!(e.message.contains("E_REKOR_CHECKPOINT"));
+    }
+    let original_key = giver.signing_pub();
+    let send = Box::new(move |req| -> cave_core::node::futures_lite::BoxedResult {
+        Box::pin(async move { signed_call(&giver, "forwardKeys", req).await })
+    });
+    let successor = Node::boot(w.env(2), cfg(2, &second), Boot::Forward { send }).await.unwrap();
+    assert_eq!(successor.signing_pub(), original_key);
+    assert_eq!(reveal(&successor, &device, "password").await.unwrap()["value"], "hunter2-secret");
+    drop(successor);
+    let restarted = Node::boot(w.env(2), cfg(2, &second), Boot::Sealed).await.unwrap();
+    assert_eq!(restarted.signing_pub(), original_key);
+    assert_eq!(reveal(&restarted, &device, "password").await.unwrap()["value"], "hunter2-secret");
+}
+
 /// F6: a legacy unbound item (no AAD, no payload category) is ask-gated even when the row says "login", and a
 /// bare (unbound) vault key in the access row is refused.
 #[tokio::test]

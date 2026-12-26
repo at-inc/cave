@@ -9,17 +9,17 @@ const NOW_MS: u64 = 1_795_608_000_000;
 fn e2_f5_production_trust_rejects_publicly_derivable_signers() {
     // A dev-keyed root (the staging root) is never production trust, and the placeholder is no root at all.
     assert!(nitro::trust_for(dev::STAGING_ROOT, "production", false).is_err());
-    assert!(nitro::trust_for(include_bytes!("../../../deploy/shipside-root.json"), "production", false).is_err());
+    assert!(nitro::trust_for(br#"{"_type":"placeholder"}"#, "production", false).is_err());
     assert!(nitro::trust_for(dev::STAGING_ROOT, "staging", true).is_ok());
-    if cfg!(feature = "staging") {
-        return;
-    }
-    // Either the production root is not filled in yet (boot refuses), or it has no dev key and refuses dev bundles.
-    if let Ok(trust) = nitro::release_trust() {
-        assert!(!trust.has_dev_keys());
-        assert_eq!(trust.channel(), "production");
-        let bundle = dev::bundle(999, &[[0xEE; 48]; 3], &[]);
-        assert!(release::verify(&bundle, &trust, NOW_MS).is_err());
+    let root = include_bytes!("../../../deploy/shipside-root.json");
+    let trust = nitro::trust_for(root, "production", false).unwrap();
+    assert!(!trust.has_dev_keys());
+    let bundle = dev::bundle(999, &[[0xEE; 48]; 3], &[]);
+    assert!(release::verify(&bundle, &trust, NOW_MS).is_err());
+    if !cfg!(feature = "staging") {
+        let compiled = nitro::release_trust().unwrap();
+        assert_eq!(compiled.channel(), "production");
+        assert_eq!(compiled.root(), root);
     }
 }
 
@@ -35,7 +35,7 @@ fn staging_build_is_marked_and_uses_dev_trust() {
 }
 
 /// Caller and capability keys: a production image refuses to boot with empty lists or a dev key; a staging image
-/// compiles in exactly the public dev keys.
+/// accepts the public dev keys alongside the staging keys.
 #[test]
 fn production_auth_keys_refuse_dev_and_empty_sets() {
     use cave_core::auth::{self, AuthKeys};
@@ -49,22 +49,22 @@ fn production_auth_keys_refuse_dev_and_empty_sets() {
     })
     .to_string();
     assert!(nitro::auth_keys_for(Some(dev_file.as_bytes()), nitro::CAVE_KEYS_STAGING).is_err());
-    assert!(nitro::auth_keys_for(Some(include_bytes!("../../../deploy/cave-keys.json")), nitro::CAVE_KEYS_STAGING).is_err());
+    let empty = br#"{"callers":[],"capabilityKeys":[]}"#;
+    let err = nitro::auth_keys_for(Some(empty), nitro::CAVE_KEYS_STAGING).unwrap_err();
+    assert!(err.message.contains("refusing to boot"));
+    let production = nitro::auth_keys_for(Some(include_bytes!("../../../deploy/cave-keys.json")), nitro::CAVE_KEYS_STAGING).unwrap();
+    assert!(!production.has_dev_key() && !production.caller.is_empty() && !production.capability.is_empty());
     let staging = nitro::auth_keys_for(None, nitro::CAVE_KEYS_STAGING).unwrap();
     assert!(staging.has_dev_key());
     // A production file that reuses a staging key is refused.
     let reused = nitro::auth_keys_for(Some(nitro::CAVE_KEYS_STAGING), nitro::CAVE_KEYS_STAGING).unwrap_err();
     assert!(reused.message.contains("staging"), "{}", reused.message);
-    match nitro::auth_keys() {
-        Ok(k) if cfg!(feature = "staging") => {
-            assert_eq!(k.describe(), AuthKeys::staging(nitro::CAVE_KEYS_STAGING).unwrap().describe());
-            assert_eq!(k.caller.len(), 6);
-        }
-        // Production: either refused (the shipped empty lists) or real keys only.
-        Ok(k) => assert!(!k.has_dev_key() && !k.caller.is_empty() && !k.capability.is_empty()),
-        Err(e) => {
-            assert!(!cfg!(feature = "staging"), "{}", e.message);
-            assert!(e.message.contains("refusing to boot"), "{}", e.message);
-        }
+    assert!(!production.shares_key_with(&staging));
+    let compiled = nitro::auth_keys().unwrap();
+    if cfg!(feature = "staging") {
+        assert_eq!(compiled.describe(), AuthKeys::staging(nitro::CAVE_KEYS_STAGING).unwrap().describe());
+        assert_eq!(compiled.caller.len(), 6);
+    } else {
+        assert_eq!(compiled.describe(), production.describe());
     }
 }

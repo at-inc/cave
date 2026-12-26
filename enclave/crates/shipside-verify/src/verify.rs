@@ -11,7 +11,7 @@ use crate::metadata::{
     arr_field, as_obj, field, obj_field, parse_root, parse_statement, parse_targets, str_field, u64_field, HolderRef,
     Object, Role, Root, Statement,
 };
-use crate::transparency::{leaf_hash, verify_checkpoint, verify_inclusion, Log};
+use crate::transparency::{leaf_hash, verify_checkpoint_with_logs, verify_inclusion, TrustedLogs};
 use crate::Error;
 
 /// Payload type of root and targets metadata envelopes.
@@ -274,7 +274,7 @@ fn check_holder_rules(
 }
 
 /// Check a Rekor proof (FORMAT.md §7.5).
-fn check_rekor(rekor: &Object, digest: &[u8; 32], counted: &[PublicKey], logs: &[Log]) -> Result<(), Error> {
+fn check_rekor(rekor: &Object, digest: &[u8; 32], counted: &[PublicKey], logs: &TrustedLogs) -> Result<(), Error> {
     // 1. Schema.
     u64_field(rekor, "logIndex")?;
     let leaf_index = u64_field(rekor, "leafIndex")?;
@@ -326,7 +326,7 @@ fn check_rekor(rekor: &Object, digest: &[u8; 32], counted: &[PublicKey], logs: &
     }
 
     // 5. Checkpoint.
-    if !verify_checkpoint(&checkpoint, logs, tree_size, &root_hash) {
+    if !verify_checkpoint_with_logs(&checkpoint, &logs.exact, &logs.rekor_v1, tree_size, &root_hash) {
         return Err(Error::RekorCheckpoint);
     }
     Ok(())

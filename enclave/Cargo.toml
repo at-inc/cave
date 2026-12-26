@@ -34,7 +34,7 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 async-trait = "0.1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
-# Vendored from at-inc/shipside at 0e8ac2a (crates/shipside-verify/VENDORED.md); a path dependency, so the offline EIF
+# Vendored from at-inc/shipside at 4c2d611 (crates/shipside-verify/VENDORED.md); a path dependency, so the offline EIF
 # build needs no git or network access for it.
 shipside-verify = { path = "crates/shipside-verify" }
 

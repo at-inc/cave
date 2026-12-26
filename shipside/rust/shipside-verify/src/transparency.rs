@@ -19,6 +19,25 @@ pub struct Log {
     pub key: PublicKey,
 }
 
+pub(crate) const REKOR_V1: &str = "rekor.sigstore.dev";
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TrustedLogs {
+    pub exact: Vec<Log>,
+    pub rekor_v1: Vec<PublicKey>,
+}
+
+// Rekor v1 uses positive signed 64-bit tree IDs, independent of JSON number limits.
+fn rekor_v1_origin(origin: &[u8]) -> bool {
+    let Some(id) = origin.strip_prefix(REKOR_V1.as_bytes()).and_then(|s| s.strip_prefix(b" - ")) else {
+        return false;
+    };
+    matches!(id.first(), Some(b'1'..=b'9'))
+        && id.len() <= 19
+        && id.iter().all(u8::is_ascii_digit)
+        && (id.len() < 19 || id <= b"9223372036854775807")
+}
+
 /// Leaf hash `SHA-256(0x00 || leaf)`.
 pub fn leaf_hash(leaf: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
@@ -74,9 +93,19 @@ pub fn verify_inclusion(
 
 const EM_DASH_SPACE: &[u8] = &[0xe2, 0x80, 0x94, 0x20];
 
-/// Check a signed-note checkpoint (FORMAT.md §4.3) against the trusted logs,
+/// Check a signed-note checkpoint (FORMAT.md §4.3) against exact-origin logs,
 /// the proof's tree size and root hash.
 pub fn verify_checkpoint(note: &[u8], logs: &[Log], tree_size: u64, root_hash: &[u8; 32]) -> bool {
+    verify_checkpoint_with_logs(note, logs, &[], tree_size, root_hash)
+}
+
+pub(crate) fn verify_checkpoint_with_logs(
+    note: &[u8],
+    exact: &[Log],
+    rekor_v1: &[PublicKey],
+    tree_size: u64,
+    root_hash: &[u8; 32],
+) -> bool {
     let Some(split) = note.windows(2).position(|w| w == b"\n\n") else {
         return false;
     };
@@ -91,8 +120,9 @@ pub fn verify_checkpoint(note: &[u8], logs: &[Log], tree_size: u64, root_hash: &
     let (Some(origin), Some(size), Some(root)) = (lines.next(), lines.next(), lines.next()) else {
         return false;
     };
-    let candidates: Vec<&Log> = logs.iter().filter(|l| l.origin.as_bytes() == origin).collect();
-    if candidates.is_empty() {
+    let candidates: Vec<&Log> = exact.iter().filter(|l| l.origin.as_bytes() == origin).collect();
+    let service_match = !rekor_v1.is_empty() && rekor_v1_origin(origin);
+    if candidates.is_empty() && !service_match {
         return false;
     }
     let mut size_text = Vec::new();
@@ -126,10 +156,11 @@ pub fn verify_checkpoint(note: &[u8], logs: &[Log], tree_size: u64, root_hash: &
         let (Some(hint), Some(der)) = (blob.get(..4), blob.get(4..)) else {
             continue;
         };
-        for log in &candidates {
-            if hint == log.key.key_hint().as_slice() && log.key.verify_der(&digest, der) {
-                return true;
-            }
+        let verifies = |key: &PublicKey| hint == key.key_hint().as_slice() && key.verify_der(&digest, der);
+        if candidates.iter().any(|log| verifies(&log.key))
+            || (service_match && name == REKOR_V1.as_bytes() && rekor_v1.iter().any(verifies))
+        {
+            return true;
         }
     }
     false

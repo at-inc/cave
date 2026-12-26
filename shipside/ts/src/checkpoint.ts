@@ -3,7 +3,24 @@
 import { b64DecodeOrNull, bytesEqual, bytesToBinary } from './encoding.js';
 import { logKeyHint, parseDerSignature, sha256, verifyDigest } from './crypto.js';
 
-export type TrustedLog = { origin: string; public: Uint8Array };
+export const REKOR_V1_SERVICE = 'rekor.sigstore.dev';
+
+// Exact origins stay exact, even if their name or key equals the service's.
+// Only an explicit rekorV1 entry in the signed root enables service matching.
+export type TrustedLog = { origin: string; public: Uint8Array; isRekorV1?: true };
+
+function isService(log: TrustedLog): boolean {
+  return Object.hasOwn(log, 'isRekorV1') && log.isRekorV1 === true;
+}
+
+function matchesOrigin(log: TrustedLog, line: string): boolean {
+  if (!isService(log)) return line === log.origin;
+  const prefix = REKOR_V1_SERVICE + ' - ';
+  if (log.origin !== REKOR_V1_SERVICE || !line.startsWith(prefix)) return false;
+  // Trillian tree IDs are positive int64s. Never round through a JS Number.
+  const id = line.slice(prefix.length);
+  return /^[1-9][0-9]{0,18}$/.test(id) && (id.length < 19 || id <= '9223372036854775807');
+}
 
 function splitLines(b: Uint8Array): Uint8Array[] {
   const out: Uint8Array[] = [];
@@ -40,7 +57,7 @@ export function verifyCheckpoint(
   const lines = splitLines(note.subarray(0, split));
   if (lines.length < 3) return false;
   const origin = bytesToBinary(lines[0]!);
-  const candidates = logs.filter((l) => l.origin === origin);
+  const candidates = logs.filter((l) => matchesOrigin(l, origin));
   if (candidates.length === 0) return false;
   if (bytesToBinary(lines[1]!) !== String(treeSize)) return false;
   const root = b64DecodeOrNull(bytesToBinary(lines[2]!));
@@ -55,11 +72,13 @@ export function verifyCheckpoint(
     const rest = line.subarray(4);
     const space = rest.indexOf(0x20);
     if (space <= 0 || rest.indexOf(0x20, space + 1) !== -1) continue;
+    const name = bytesToBinary(rest.subarray(0, space));
     const sig = b64DecodeOrNull(bytesToBinary(rest.subarray(space + 1)));
     if (sig === null || sig.length < 5) continue;
     const compact = parseDerSignature(sig.subarray(4));
     if (compact === null) continue;
     for (let i = 0; i < candidates.length; i++) {
+      if (isService(candidates[i]!) && name !== REKOR_V1_SERVICE) continue;
       if (!bytesEqual(sig.subarray(0, 4), hints[i]!)) continue;
       if (verifyDigest(compact, digest, candidates[i]!.public)) return true;
     }

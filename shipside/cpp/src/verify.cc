@@ -368,8 +368,17 @@ bool CheckRoot(JsonValue doc, Root* root, Error* e) {
     TrustedLog log;
     std::string pub;
     if (root->logs.size() == 8 || !v.is_object() ||
-        !GetString(v, "origin", &log.origin) || log.origin.empty() ||
         !GetString(v, "public", &pub) || !ParsePointHex(pub, &log.key)) {
+      return Fail(e, Error::kSchema);
+    }
+    JsonValue service, origin;
+    if (v.Find("rekorV1", &service)) {
+      if (!service.StringEquals(internal::kRekorV1Service) ||
+          v.Find("origin", &origin)) {
+        return Fail(e, Error::kSchema);
+      }
+      log.rekor_v1 = true;
+    } else if (!GetString(v, "origin", &log.origin) || log.origin.empty()) {
       return Fail(e, Error::kSchema);
     }
     internal::ComputeKeyHint(&log);

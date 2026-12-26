@@ -48,6 +48,9 @@ if [ -z "${E2E_SKIP_BUILD:-}" ]; then
   else loud "no swift or no swift/: Swift verifier SKIPPED"; fi
 fi
 
+say "check a Rekor v1 shard change across all available verifiers"
+node --test "$REPO/tools/test/rekor-v1.test.mjs"
+
 # ---- 1. dev ledger: root 1 and targets 1 ----------------------------------------------------
 say "trust init (dev root)"
 if [ -e "$LEDGER" ]; then

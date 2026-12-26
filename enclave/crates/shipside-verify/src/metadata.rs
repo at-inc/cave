@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use crate::crypto::{key_id, PublicKey};
 use crate::encoding::{hex_decode, hex_decode_array, is_artifact_name, is_id, parse_timestamp};
 use crate::json::{canonicalize, Value};
-use crate::transparency::Log;
+use crate::transparency::{Log, TrustedLogs, REKOR_V1};
 use crate::Error;
 
 pub(crate) type Object = BTreeMap<String, Value>;
@@ -175,7 +175,7 @@ pub(crate) struct Root {
     pub keys: BTreeMap<String, PublicKey>,
     pub root: Role,
     pub targets: Role,
-    pub logs: Vec<Log>,
+    pub logs: TrustedLogs,
     /// The holder registry, if the root has one.
     pub holders: Option<Vec<Holder>>,
 }
@@ -304,15 +304,17 @@ pub(crate) fn parse_root(v: &Value) -> Result<Root, Error> {
     let xs = obj_field(o, "x-shipside")?;
     let log_values = arr_field(xs, "logs")?;
     len_in(log_values.len(), 1, 8)?;
-    let mut logs = Vec::with_capacity(log_values.len());
+    let mut logs = TrustedLogs::default();
     for lv in log_values {
         let lo = as_obj(lv)?;
-        let origin = str_field(lo, "origin")?;
-        if origin.is_empty() {
-            return Err(Error::Schema);
-        }
         let key = point_hex(str_field(lo, "public")?)?;
-        logs.push(Log { origin: String::from(origin), key });
+        match (lo.get("origin"), lo.get("rekorV1")) {
+            (Some(Value::Str(origin)), None) if !origin.is_empty() => {
+                logs.exact.push(Log { origin: origin.clone(), key });
+            }
+            (None, Some(Value::Str(service))) if service == REKOR_V1 => logs.rekor_v1.push(key),
+            _ => return Err(Error::Schema),
+        }
     }
     // x-shipside.holders (§3.1): shape in the first pass, points last
     // (Appendix B.17, B.18).

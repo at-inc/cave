@@ -9,8 +9,9 @@ import {
   b64Encode,
   checkRekor,
   hexDecode,
-  leafHash,
   hexEncode,
+  leafHash,
+  parseTrustedRoot,
   RELEASE_PAYLOAD_TYPE,
   type JsonObject,
   type Root,
@@ -196,7 +197,7 @@ export function subjectFor(o: Record<string, unknown>): Subject {
     if (logsRoot) logs = logsRoot.logs;
     else {
       // Root 1 is trusted as is; check its entry against its own logs.
-      logs = readOwnRootLogs(t.payload);
+      logs = parseTrustedRoot(t.payload).logs;
     }
     // A new root's entry must be under a key that counted against the OLD root (FORMAT §7.3
     // step 2.5): log it under an old-root signer. Root 1 and targets use their only role.
@@ -204,11 +205,6 @@ export function subjectFor(o: Record<string, unknown>): Subject {
     return { what: `${kind} ${version}`, digest: t.digest, sigs: t.sigs, roles: checks.map((c) => ({ role: c.role, keys: c.keys })), logs, dev: t.dev, out: t.rekorOut };
   }
   return usage('--kind release|root|targets');
-}
-
-function readOwnRootLogs(payload: Uint8Array): TrustedLog[] {
-  const v = JSON.parse(Buffer.from(payload).toString('utf8'));
-  return v['x-shipside'].logs.map((x: any) => ({ origin: x.origin, public: hexDecode(x.public) }));
 }
 
 /** Picks the signature to log: the first valid one (key id order) of a counted signer. */
@@ -237,9 +233,9 @@ export function otherSigners(s: Subject, except: Uint8Array): { sig: string; poi
 }
 
 /** Checks a rekor object exactly as a verifier will (FORMAT §7.5). */
-export function checkProof(rekor: RekorObject, s: Subject): void {
+export function checkProof(rekor: RekorObject, s: Subject, points = countedPoints(s)): void {
   try {
-    checkRekor(rekor as unknown as JsonObject, s.digest, countedPoints(s), s.logs);
+    checkRekor(rekor as unknown as JsonObject, s.digest, points, s.logs);
   } catch (e) {
     die(`${s.what}: the log's proof does not verify against the root's logs (${codeOf(e)})`);
   }
@@ -287,7 +283,7 @@ export async function rekorMain(argv: string[]): Promise<void> {
     // Log EVERY counted signer's signature, not just one: the monitor dates an envelope by the
     // entry that completes its threshold (FORMAT §9), so each signature must be visible. The proof
     // stored in the envelope is the one for the first signer (an old-root key for a new root).
-    const others = otherSigners(s, point).map((x) => hashedRekord(hexEncode(s.digest), x.sig, x.point));
+    const others = otherSigners(s, point);
     const put = async (x: JsonObject) => {
       if (log.devlog) {
         const r = log.devlog.append(x);
@@ -298,7 +294,13 @@ export async function rekorMain(argv: string[]): Promise<void> {
       return (await log.client!.upload(x)).entry;
     };
     entry = await put(e);
-    for (const x of others) await put(x);
+    checkProof(toRekorObject(entry), s, [point]);
+    for (const x of others) {
+      const reply = await put(hashedRekord(hexEncode(s.digest), x.sig, x.point));
+      // The response may be from another tree during a cutover. Check each
+      // actual signer and proof independently, including duplicate retries.
+      checkProof(toRekorObject(reply), s, [x.point]);
+    }
     if (log.devlog) entry = log.devlog.logEntry(log.devlog.indexOfUuid(hexEncode(leafHash(utf8(canonicalText(e))))));
   } else if (sub === 'proof') {
     const idx = int(o, 'log-index');

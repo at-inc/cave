@@ -19,8 +19,11 @@
 namespace shipside {
 namespace internal {
 
+constexpr char kRekorV1Service[] = "rekor.sigstore.dev";
+
 struct TrustedLog {
-  std::string origin;
+  std::string origin;  // Exact checkpoint origin unless rekor_v1 is set.
+  bool rekor_v1 = false;
   Point key{};
   std::array<uint8_t, 4> key_hint{};  // first 4 bytes of SHA-256(SPKI DER)
 };
