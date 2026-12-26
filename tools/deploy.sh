@@ -147,7 +147,8 @@ aws kms describe-key --key-id "$key" --query 'KeyMetadata.[Origin,KeySpec,KeyUsa
 [ "$(aws kms list-grants --key-id "$key" --query 'length(Grants)' --output text)" = 0 ] || { echo "deploy.sh: key has grants" >&2; exit 1; }
 # The enclave's own E1 policy check, before any parent restarts: a policy it would refuse fails here, not at boot.
 aws kms get-key-policy --key-id "$key" --policy-name default --query Policy --output text > "$work/actual-policy.json"
-(cd enclave && cargo run -q --release --locked -p cave --example check-key-policy -- "$pcr0" "$work/actual-policy.json") \
+# shellcheck disable=SC2086
+(cd enclave && cargo run -q --release --locked -p cave $features --example check-key-policy -- "$pcr0" "$work/actual-policy.json") \
   || { echo "deploy.sh: the enclave would refuse this key's policy (E1)" >&2; exit 1; }
 
 # 5. release.json for the parent (untrusted; the enclave re-verifies the bundle and compares pcr0 with its NSM).
