@@ -510,11 +510,19 @@ fn production_keys_refuse_missing_services_and_dev_keys() {
     // Rotation: a second key for one service.
     let rotated = [all[0], all[1], all[2], ("cloud-vault", pk(25))];
     assert_eq!(AuthKeys::production(file(&rotated, &[cap]).as_bytes()).unwrap().caller.len(), 4);
-    // The committed placeholder: empty lists.
-    let shipped = include_bytes!("../../../deploy/cave-keys.json");
-    let parsed = AuthKeys::parse(shipped).unwrap();
+    // Exercise the empty bootstrap file independently of the populated release configuration.
+    let empty = file(&[], &[]);
+    let parsed = AuthKeys::parse(empty.as_bytes()).unwrap();
     assert!(parsed.caller.is_empty() && parsed.capability.is_empty());
-    assert!(AuthKeys::production(shipped).unwrap_err().message.contains("refusing to boot"));
+    assert!(AuthKeys::production(empty.as_bytes()).unwrap_err().message.contains("refusing to boot"));
+    let shipped = AuthKeys::production(include_bytes!("../../../deploy/cave-keys.json")).unwrap();
+    assert!(!shipped.has_dev_key() && !shipped.capability.is_empty());
+    for (service, methods) in auth::SERVICE_METHODS {
+        assert!(shipped.caller.services().contains(&service));
+        for key in shipped.caller.keys().iter().filter(|key| key.service == service) {
+            assert_eq!(key.methods, methods);
+        }
+    }
     assert!(AuthKeys::production(file(&all, &[]).as_bytes()).is_err());
     // Every service needs a key.
     for missing in 0..3 {
