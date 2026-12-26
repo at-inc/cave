@@ -19,15 +19,20 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 BIN="${BIN:-cave}"
-# PROFILE=production (default) or staging. Staging compiles in the Shipside staging (dev) root and verifies channel
+# PROFILE=production (default), production-cloud or staging. Staging compiles in the Shipside staging (dev) root and verifies channel
 # staging; it is tagged in the image name and outputs. A production image refuses a root with dev keys at boot.
 # VAULT_RELEASE_VERSION is compiled in and must equal the release bundle's Shipside sequence.
 PROFILE="${PROFILE:-production}"
 VAULT_RELEASE_VERSION="${VAULT_RELEASE_VERSION:-1}"
 case "$PROFILE" in
   production) FEATURES="" ;;
+  production-cloud)
+    FEATURES=production-cloud
+    for input in deploy/{shipside-root,cave-keys}-production-cloud.json; do
+      [ -s "$input" ] || { echo "missing approved $input" >&2; exit 1; }
+    done ;;
   staging) FEATURES="staging" ;;
-  *) echo "PROFILE must be production or staging" >&2; exit 2 ;;
+  *) echo "PROFILE must be production, production-cloud or staging" >&2; exit 2 ;;
 esac
 OUT="${OUT:-out}"
 DOCKER_SOCK="${DOCKER_SOCK:-/var/run/docker.sock}"

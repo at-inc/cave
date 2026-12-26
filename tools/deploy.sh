@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deploy.sh <channel> <sequence>   (channel: production | staging)
+# deploy.sh <channel> <sequence>   (channel: production | production-cloud | staging)
 # Ships a CAVE release that Shipside published: <ledger>/releases/cave/<channel>/<sequence>/bundle.json (ledger/ here
 # for staging, $PRODUCTION_LEDGER, a checkout of at-inc/shipside-ledger, for production), assembled by
 # Shipside's publish workflow once 2 of 3 signers signed (at-inc/shipside spec/FORMAT.md; signing, Rekor and the
@@ -14,8 +14,9 @@
 # is refused.
 # Env:
 #   PRODUCTION_LEDGER=<dir>, a checkout of at-inc/shipside-ledger (production only; the bundle is verified here anyway).
+#   PRODUCTION_CLOUD_LEDGER=<dir>, the independent production-cloud checkout at its signed release tag.
 #   ARTIFACTS=<dir> with cave.eif and cave-parent from the builder run the statement attests (default enclave/out).
-#   GENESIS=1 for the first release of a channel.
+#   GENESIS=1 for legacy first boot. Cloud derives its first boot from the verified bundle.
 #   PREDECESSOR_INSTANCE=<id> for a successor (E2 key forwarding): a parent still running the predecessor. Every
 #     other parent boots the new release with predecessorUrl http://<that parent's private IP>:8443 (added to
 #     allow.txt), then that parent boots it in sealed mode from the bundle the successor sealed.
@@ -26,16 +27,18 @@ cd "$(dirname "$0")/.."
 channel=${1:?<channel>}
 sequence=${2:?<sequence>}
 case "$channel" in
-  production) features="" ;;
-  staging) features="--features staging" ;;
-  *) echo "deploy.sh: channel must be production or staging" >&2; exit 2 ;;
+  production) features=""; px=aside-vault-production; instance_stack=vault-production ;;
+  production-cloud) features="--features production-cloud"; px=aside-vault-cloud; instance_stack=vault-production-cloud ;;
+  staging) features="--features staging"; px=aside-vault; instance_stack=vault ;;
+  *) echo "deploy.sh: channel must be production, production-cloud or staging" >&2; exit 2 ;;
 esac
 [[ $sequence =~ ^[1-9][0-9]*$ ]] || { echo "deploy.sh: sequence must be a positive integer" >&2; exit 2; }
 name="$channel-$sequence"
 : "${AWS_REGION:=us-east-1}" "${ACCOUNT_ID:=617255150927}"
-# Each channel has its own CAVE (infrastructure/vault.ts): staging kept the aside-vault-* names, production has
-# aside-vault-production-* resources and parents tagged aside:stack=vault-production.
-if [ "$channel" = production ]; then px=aside-vault-production; instance_stack=vault-production; else px=aside-vault; instance_stack=vault; fi
+# A cloud rollout must never inherit an override targeting an existing service.
+if [ "$channel" = production-cloud ]; then
+  unset PARENT_ROLE_ARN DEPLOY_ROLE_ARN RELEASES_BUCKET STAGING_RELEASES_BUCKET
+fi
 : "${PARENT_ROLE_ARN:=arn:aws:iam::$ACCOUNT_ID:role/aside-vault/$px-parent}"
 : "${DEPLOY_ROLE_ARN:=arn:aws:iam::$ACCOUNT_ID:role/aside-vault/$px-release-deploy}"
 : "${DEPLOYER_ARN:=arn:aws:iam::$ACCOUNT_ID:user/jun-mbp14-2026}"
@@ -46,6 +49,9 @@ export AWS_REGION AWS_DEFAULT_REGION=$AWS_REGION
 if [ "$channel" = production ]; then
   ledger=${PRODUCTION_LEDGER:?deploy.sh: PRODUCTION_LEDGER must name a checkout of at-inc/shipside-ledger}
   record="deployments/production/$sequence"
+elif [ "$channel" = production-cloud ]; then
+  ledger=${PRODUCTION_CLOUD_LEDGER:?deploy.sh: supply the independent production-cloud ledger checkout}
+  record="deployments/production-cloud/$sequence"
 else
   ledger=ledger
   record="ledger/releases/cave/$channel/$sequence"
@@ -67,6 +73,18 @@ v() { jq -r "$1" "$work/verified.json"; }
 release_id=$(v .releaseId)
 pcr0=$(v .pcr0)
 commit=$(v .commit)
+initial_mode=default
+if [ "$channel" = production-cloud ]; then
+  # Use the verified predecessor list. Genesis is a one-time SSM action and is never written to release.json.
+  [ -z "${GENESIS:-}" ] || { echo "deploy.sh: cannot force production-cloud genesis" >&2; exit 1; }
+  if [ "$sequence" = 1 ]; then
+    [ "$(v '.predecessors | length')" = 0 ] && [ -z "${PREDECESSOR_INSTANCE:-}${PREDECESSOR_URL:-}" ] || exit 1
+    initial_mode=genesis
+  else
+    [ "$(v '.predecessors | length')" -gt 0 ] && [ -n "${PREDECESSOR_INSTANCE:-}" ] \
+      || { echo "deploy.sh: production-cloud successor needs a predecessor" >&2; exit 1; }
+  fi
+fi
 statement() { jq -r '.release.payload' "$bundle" | base64 -d | jq -r "$1"; }
 
 # 1b. The caller and capability keys (CAVE caller auth) compiled into the signed image must be the ones this channel
@@ -92,12 +110,21 @@ got=$(jq -c '[.capabilityKeys[].public] | sort' "$work/keys.json")
 want=$(jq -c '.capabilityKeys | sort' "deploy/cave-keys.$channel.json")
 [ "$got" != "[]" ] || { echo "deploy.sh: the image compiles in no capability key" >&2; exit 1; }
 [ "$got" = "$want" ] || { echo "deploy.sh: capability keys in the image $got differ from deploy/cave-keys.$channel.json $want" >&2; exit 1; }
-if [ "$channel" = production ] && [ "$(jq -r .dev "$work/keys.json")" != false ]; then
+if [ "$channel" != staging ] && [ "$(jq -r .dev "$work/keys.json")" != false ]; then
   echo "deploy.sh: a production image compiles in dev caller or capability keys" >&2; exit 1
 fi
 
 # 2. Never promote: refuse a PCR0 that any staging release ever shipped.
-if [ "$channel" = production ]; then
+if [ "$channel" = production-cloud ]; then
+  # A failed history read cannot establish that this measurement is safe to use.
+  history=$(aws s3api list-objects-v2 --bucket "$STAGING_RELEASES_BUCKET" --prefix releases/staging- \
+    --query 'Contents[?ends_with(Key, `release.json`)].Key' --output json | jq -r '.[]?')
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    previous=$(aws s3 cp --only-show-errors "s3://$STAGING_RELEASES_BUCKET/$k" - | jq -er '.pcr0 | ascii_downcase | select(test("^[0-9a-f]{96}$"))')
+    [ "$previous" != "$pcr0" ] || { echo "deploy.sh: PCR0 $pcr0 was deployed as staging" >&2; exit 1; }
+  done <<< "$history"
+elif [ "$channel" = production ]; then
   if aws s3api list-objects-v2 --bucket "$STAGING_RELEASES_BUCKET" --prefix releases/staging- --query 'Contents[?ends_with(Key, `release.json`)].Key' --output text \
     | tr '\t' '\n' | grep . | while read -r k; do aws s3 cp --only-show-errors "s3://$STAGING_RELEASES_BUCKET/$k" - | jq -r .pcr0; done | grep -qx "$pcr0"; then
     echo "deploy.sh: PCR0 $pcr0 was deployed as staging; it can never be production" >&2; exit 1
@@ -108,7 +135,7 @@ fi
 # measure to custom.nitro. Production also rebuilds from source.commit and compares PCRs (the §5.4 policy the
 # signers already applied, run once more here).
 out=${ARTIFACTS:-enclave/out}
-if [ "$channel" = production ] || [ ! -f "$out/cave.eif" ]; then
+if [ "$channel" != staging ] || [ ! -f "$out/cave.eif" ]; then
   [ "$(git rev-parse HEAD)" = "$commit" ] || git checkout --detach "$commit"
   PROFILE=$channel VAULT_RELEASE_VERSION=$sequence ./enclave/build-eif.sh
   rebuilt=enclave/out
@@ -185,12 +212,13 @@ sed -e "s/aside-vault-log-$ACCOUNT_ID/$px-log-$ACCOUNT_ID/" -e "s/aside-vault-se
 if [ -n "$pred_url" ]; then hp=${pred_url#http://}; printf '\n# E2 predecessor for this release\n%s\n' "${hp%%/*}" >> "$work/allow.txt"; fi
 put allow.txt "$work/allow.txt"
 printf '%s' "$name" > "$work/current"
-aws s3api put-object --bucket "$RELEASES_BUCKET" --key current --body "$work/current" >/dev/null
+set_current() { aws s3api put-object --bucket "$RELEASES_BUCKET" --key current --body "$work/current" >/dev/null; }
+if [ "$channel" != production-cloud ]; then set_current; fi
 
 # 6. Restart the enclaves through SSM.
 # run_on <targets args...> <mode>: aside-vault-deploy on those parents, wait for the result.
 run_on() {
-  local mode=${@: -1} cid status
+  local mode=${!#} cid status
   cid=$(aws ssm send-command --document-name "$px-deploy" "${@:1:$#-1}" \
     --parameters "version=$name,mode=$mode" --timeout-seconds 900 --query Command.CommandId --output text)
   echo "ssm command $cid ($mode)"
@@ -212,8 +240,10 @@ if [ -n "${PREDECESSOR_INSTANCE:-}" ]; then
   # before its first IMDS call and passed on a retry; retry once.
   run_on --instance-ids "$PREDECESSOR_INSTANCE" sealed || { echo "deploy.sh: retrying the sealed boot once" >&2; run_on --instance-ids "$PREDECESSOR_INSTANCE" sealed; }
 else
-  run_on --targets "Key=tag:aside:stack,Values=$instance_stack" default
+  run_on --targets "Key=tag:aside:stack,Values=$instance_stack" "$initial_mode"
 fi
+# Replacement cloud parents boot sealed. Point them at this version only once it has sealed its keys.
+if [ "$channel" = production-cloud ]; then set_current; fi
 mkdir -p "$record"
 cp "$work/release.json" "$record/release.json"
 echo "deployed $name release $release_id pcr0 $pcr0 key $key"

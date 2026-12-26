@@ -16,7 +16,13 @@ fn e2_f5_production_trust_rejects_publicly_derivable_signers() {
     assert!(!trust.has_dev_keys());
     let bundle = dev::bundle(999, &[[0xEE; 48]; 3], &[]);
     assert!(release::verify(&bundle, &trust, NOW_MS).is_err());
-    if !cfg!(feature = "staging") {
+    if cfg!(feature = "production-cloud") {
+        let compiled = nitro::release_trust().unwrap();
+        assert_eq!(compiled.channel(), "production-cloud");
+        assert_ne!(compiled.root(), root);
+        assert!(!compiled.has_dev_keys());
+        assert!(release::verify(&bundle, &compiled, NOW_MS).is_err());
+    } else if !cfg!(feature = "staging") {
         let compiled = nitro::release_trust().unwrap();
         assert_eq!(compiled.channel(), "production");
         assert_eq!(compiled.root(), root);
@@ -64,6 +70,8 @@ fn production_auth_keys_refuse_dev_and_empty_sets() {
     if cfg!(feature = "staging") {
         assert_eq!(compiled.describe(), AuthKeys::staging(nitro::CAVE_KEYS_STAGING).unwrap().describe());
         assert_eq!(compiled.caller.len(), 6);
+    } else if cfg!(feature = "production-cloud") {
+        assert!(!compiled.has_dev_key() && !compiled.shares_key_with(&staging) && !compiled.shares_key_with(&production));
     } else {
         assert_eq!(compiled.describe(), production.describe());
     }
