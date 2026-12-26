@@ -29,9 +29,11 @@ on:
         description: Boot as a first release (new service keys) even if the release lists predecessors
         type: boolean
         default: false
-concurrency: deploy
+concurrency: ${{ (github.event.client_payload.channel || inputs.channel) == 'production-cloud' && 'deploy-production-cloud' || 'deploy' }}
 jobs:
   deploy:
+    # The independent Cloud ledger publishes only. A separate operator dispatches this deployment.
+    if: github.event_name == 'workflow_dispatch' || github.event.client_payload.channel != 'production-cloud'
     runs-on: ubuntu-24.04-arm
     environment: ${{ (github.event.client_payload.channel || inputs.channel) == 'production-cloud' && 'release-production-cloud' || 'release' }}
     permissions:

@@ -11,6 +11,8 @@
 #     at-inc/shipside-ledger (its root is the ledger), where the release branch, the signatures, collect and publish
 #     live. Pushing there needs the secret SHIPSIDE_LEDGER_TOKEN (fine-grained, contents and pull requests write on
 #     at-inc/shipside-ledger only).
+#   - production-cloud uses a separate ledger and token. Two Mac holders independently rebuild and push their
+#     signature files, then the ledger's operator requests publication from its default branch.
 # Production signers rebuild before signing (targets policy, FORMAT §5.4): docker mode is not trusted alone.
 name: shipside-release
 
@@ -143,6 +145,13 @@ jobs:
             pin="cave-main/$PINNED_ROOT_DIR/shipside-root-production-cloud.json"
             version=$(jq -er 'select(."x-shipside".channel == "production-cloud") | .version' "$pin")
             jq -er .payload "$LEDGER_DIR/trust/root/$version.json" | base64 -d | cmp - "$pin"
+            node --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
+          import { Ledger } from './tooling/tools/dist/ledger.js';
+          import { rebuildHint } from './tooling/tools/dist/bot.js';
+          const hint = rebuildHint(new Ledger(process.env.LEDGER_DIR), 'cave', 'production-cloud');
+          if (!hint) throw Error('Cloud targets must require a separate rebuild for CAVE');
+          console.log('targets=' + hint.targetsVersion);
+          JS
           fi
           printf '%s' "$DIGESTS" > "$RUNNER_TEMP/digests.json"
           node tooling/tools/bin/shipside draft --ledger "$LEDGER_DIR" \
@@ -165,8 +174,9 @@ jobs:
         id: pr
         env:
           # Production pushes to and opens the pull request in the production ledger repository.
-          GH_TOKEN: ${{ steps.channel.outputs.channel == 'production' && secrets.SHIPSIDE_LEDGER_TOKEN || github.token }}
+          GH_TOKEN: ${{ steps.channel.outputs.channel == 'production' && secrets.SHIPSIDE_LEDGER_TOKEN || steps.channel.outputs.channel != 'production-cloud' && github.token || '' }}
           CLOUD_TOKEN: ${{ steps.channel.outputs.channel == 'production-cloud' && secrets.PRODUCTION_CLOUD_LEDGER_TOKEN || '' }}
+          TARGETS: ${{ steps.draft.outputs.targets }}
           LEDGER_REPO: ${{ steps.channel.outputs.ledger_repo }}
           CAVE_BASE: ${{ github.event.repository.default_branch }}
           P: ${{ steps.info.outputs.product }}
@@ -178,6 +188,7 @@ jobs:
           FIRST: ${{ steps.info.outputs.first }}
         run: |
           set -euo pipefail
+          [ "$C" = "$CHANNEL" ] || exit 1
           if [ "$C" = production-cloud ]; then export GH_TOKEN="${CLOUD_TOKEN:?missing production-cloud ledger token}"; fi
           branch="shipside/$P/$C/$N"
           if [ "$C" != staging ]; then
@@ -195,9 +206,45 @@ jobs:
           git add -- "${DIR#"$REPO_DIR"/}"
           git commit -q -m "shipside: draft $P/$C/$N ($RID)"
           git push -q origin "$branch"
-          {
+          signer_notes() {
             echo "Release statement for **$P/$C** sequence **$N**, release id \`$RID\`."
             echo
+            if [ "$C" = production-cloud ]; then
+              first=""
+              if [ "$FIRST" = true ]; then
+                echo "**First release.** Confirm you expect a new service with no predecessor. Review the full source before using the first-release flag."
+                echo
+                first=" --first-release"
+              fi
+              cat <<EOF
+          Two of the three Mac Secure Enclave holders must each complete these steps with their own enrolled Cloud key.
+
+          1. On your signing Mac, check the draft against your pinned Cloud root and confirm the approved targets policy.
+
+          \`\`\`sh
+          git clone --branch $branch $GITHUB_SERVER_URL/$LEDGER_REPO.git && cd ${LEDGER_REPO#*/}
+          cp releases/$P/$C/$N/statement.json statement.json
+          jq -jr .payload trust/targets/$TARGETS.json | base64 -d > targets.payload.json
+          \`\`\`
+
+          2. Copy statement.json and targets.payload.json to a separate machine without signer material. Check the source commit and version, then rebuild.
+
+          \`\`\`sh
+          shipside-signer rebuild --source-url $GITHUB_SERVER_URL/$GITHUB_REPOSITORY --commit $GITHUB_SHA --product $P --channel $C --sequence $N --version "\$(jq -er .version statement.json)" --policy-from targets.payload.json --out rebuild-$N.json
+          \`\`\`
+
+          3. Copy rebuild-$N.json back to the ledger checkout on your signing Mac. Substitute your Cloud key label and review the verified release before confirming.
+
+          \`\`\`sh
+          shipside-signer sign --ledger . --product $P --channel $C --sequence $N --release $RID --label '<cloud-key-label>' --rebuild-output rebuild-$N.json$first
+          \`\`\`
+
+          4. Commit only the signature file the signer wrote under \`releases/$P/$C/$N/sigs/\`. Push to \`$branch\`. Comments do not count.
+
+          After both signatures are on the branch, an operator must manually run [Publish an approved CAVE cloud release]($GITHUB_SERVER_URL/$LEDGER_REPO/actions/workflows/publish.yml) from the ledger default branch with \`sequence=$N\` and \`release_id=$RID\`. Publication requires environment approval. Merge and deployment are separate.
+          EOF
+              return
+            fi
             echo "Signers: review and sign with your own tool. It uses the root you pinned at enrollment and re-checks everything it shows:"
             echo
             echo '```'
@@ -208,7 +255,7 @@ jobs:
             echo "shipside-signer sign --ledger $ledger --product $P --channel $C --sequence $N --release $RID --yubikey$extra"
             echo '```'
             echo
-            if [ "$C" != staging ]; then
+            if [ "$C" = production ]; then
               echo "If the newest targets' product policy requires a rebuild for $C (FORMAT §5.4), your signer refuses without it: run \`shipside-signer rebuild\` on a separate machine with no signer material first. The draft notice lists the exact steps."
               echo
             fi
@@ -219,9 +266,10 @@ jobs:
             echo
             echo "Push the signature file to this branch, or paste the printed \`shipside-sig/v1 ...\` line as a comment here."
             echo "When the threshold is met, the collect workflow publishes (log entry, bundle, tag)."
-          } > "$RUNNER_TEMP/pr-body.md"
-          # The at-inc organization does not let Actions open pull requests. Signers then sign on the branch
-          # (collect runs on pushes to shipside/**) and anyone may open the pull request by hand.
+          }
+          signer_notes > "$RUNNER_TEMP/pr-body.md"
+          # If Actions cannot open a PR, retain the same signer instructions in the job summary.
+          if [ "$C" = production-cloud ]; then cat "$RUNNER_TEMP/pr-body.md" >> "$GITHUB_STEP_SUMMARY"; fi
           url=$(gh pr create --repo "$LEDGER_REPO" --base "$BASE" --head "$branch" \
             --title "shipside: $P/$C/$N" --body-file "$RUNNER_TEMP/pr-body.md") \
             || { url="$GITHUB_SERVER_URL/$LEDGER_REPO/tree/$branch"; echo "::notice::no pull request (Actions may not open one here); sign on $branch"; }
@@ -276,7 +324,29 @@ jobs:
         with:
           name: shipside-build-manifest
           path: ${{ runner.temp }}/out
+      - name: Independently check the Cloud draft without notifying the production holders
+        if: needs.draft.outputs.channel == 'production-cloud'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ needs.draft.outputs.sequence }}
+          RID: ${{ needs.draft.outputs.release_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import { Ledger } from './tooling/tools/dist/ledger.js';
+          import { independentCheck } from './tooling/tools/dist/bot.js';
+          const ledger = new Ledger('ledger');
+          const { N, RID, PINNED_ROOT_DIR, RUNNER_TEMP } = process.env;
+          const args = ['cave', 'production-cloud', Number(N)];
+          if (ledger.release(...args).releaseId !== RID) throw Error('Cloud draft changed');
+          const check = independentCheck(ledger, ...args, {
+            'trusted-root': 'cave-main/' + PINNED_ROOT_DIR + '/shipside-root-production-cloud.json',
+            artifacts: RUNNER_TEMP + '/out',
+          });
+          console.log(check);
+          if (!check.ok) process.exitCode = 1;
+          JS
       - name: Draft notice with an independent check
+        if: needs.draft.outputs.channel != 'production-cloud'
         env:
           GH_TOKEN: ${{ github.token }}
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
@@ -288,5 +358,5 @@ jobs:
           PR: ${{ needs.draft.outputs.pr }}
           LEDGER_URL: ${{ github.server_url }}/${{ needs.draft.outputs.ledger_repo }}
         run: |
-          SHIPSIDE_TRUSTED_ROOT="cave-main/$PINNED_ROOT_DIR/shipside-root$([ "$C" = production ] || printf %s "-$C").json" node tooling/tools/bin/shipside bot draft --ledger "ledger/$LEDGER_DIR" --ledger-path "$LEDGER_DIR" \
+          SHIPSIDE_TRUSTED_ROOT="cave-main/$PINNED_ROOT_DIR/shipside-root$([ "$C" = production ] || printf %s -staging).json" node tooling/tools/bin/shipside bot draft --ledger "ledger/$LEDGER_DIR" --ledger-path "$LEDGER_DIR" \
             --ledger-url "$LEDGER_URL" --product "$P" --channel "$C" --sequence "$N" --pr "$PR" --artifacts "$RUNNER_TEMP/out" --print
