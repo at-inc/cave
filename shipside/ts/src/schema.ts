@@ -5,7 +5,7 @@ import { fail } from './errors.js';
 import { b64DecodeOrNull, hexDecodeOrNull, hexEncode, isHex, isId, parseTimestamp } from './encoding.js';
 import { canonicalize, getMember, isJsonObject, type JsonArray, type JsonObject, type JsonValue } from './json.js';
 import { isValidPoint, keyId } from './crypto.js';
-import type { TrustedLog } from './checkpoint.js';
+import { REKOR_V1_SERVICE, type TrustedLog } from './checkpoint.js';
 
 export const TUF_PAYLOAD_TYPE = 'application/vnd.tuf+json';
 export const RELEASE_PAYLOAD_TYPE = 'application/vnd.shipside.release.v1+json';
@@ -211,7 +211,15 @@ export function parseRoot(v: JsonValue): Root {
   const logs: TrustedLog[] = [];
   for (const l of arr(m(xs, 'logs'), 'x-shipside.logs', 1, 8)) {
     const lo = obj(l, 'log');
-    logs.push({ origin: str(m(lo, 'origin'), 'log.origin', 1), public: point(m(lo, 'public'), 'log.public') });
+    const service = m(lo, 'rekorV1');
+    const origin = m(lo, 'origin');
+    const key = point(m(lo, 'public'), 'log.public');
+    if (service === undefined) {
+      logs.push({ origin: str(origin, 'log.origin', 1), public: key });
+    } else {
+      if (service !== REKOR_V1_SERVICE || origin !== undefined) schema('expected rekorV1 service without origin');
+      logs.push({ origin: REKOR_V1_SERVICE, public: key, isRekorV1: true });
+    }
   }
   const shapes = parseHolderShapes(m(xs, 'holders'));
   // Appendix B.17: other schema checks, then key ids, then the registry checks.

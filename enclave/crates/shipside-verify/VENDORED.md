@@ -1,7 +1,7 @@
 # Vendored: shipside-verify
 
 - Upstream: https://github.com/at-inc/shipside, directory `rust/shipside-verify`
-- Commit: `4ea69d88d3a695dc2ecf6bbf0280d7b74601cb88`
+- Commit: `4c2d611f81804e82f1658c6a7d921188083ccee6`
 - License: Apache-2.0 (upstream `LICENSE`)
 
 Vendored as a path dependency so the EIF build (`cargo fetch --locked`, then `cargo build --offline`) needs no git
@@ -25,7 +25,7 @@ c6aef6093132ce253ba61075d2a4e0c3bbd2a5e50395070a42e11c8fe5835300  src/crypto.rs
 12455b5bd90e79a3ec6c10c4f78a7da5d16ac79b20928becc1146c572abcf512  src/error.rs
 13d6720c5145d39b57f592e9433b09bf47887a38397d79a29821b2e5498115bd  src/json.rs
 f21b72f7f82650f3afe613b9e8a7c116f9c3f27582b1c299be214a0e3907a111  src/lib.rs
-888c3065cd56c151e9467b1c3a0bdec07122c52246d9f8fc3d40451c2ac5d153  src/metadata.rs
-f2fa0949233facdf865c426aa65895795d4c598be43efd1a8eed373f567d2db6  src/transparency.rs
-17eeff9abfa28f9773f2152233b167619c0258a38dafa555c51591f2e34b7a96  src/verify.rs
+634d55f86f5b4a899826eb9f2f2d7a0539b45989eb7cce5a293acc104630159b  src/metadata.rs
+e0eecae3cb6f7e7ec5c40abb8f00c3c7fd1fbf7d5c333a64bff002c0312e8eec  src/transparency.rs
+43da5f08d6fe070d24dd3fe79976e8af8b266cedef44fa7e7e1bf0a12398f40d  src/verify.rs
 ```

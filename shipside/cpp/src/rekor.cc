@@ -5,6 +5,9 @@
 
 #include <string.h>
 
+#include <charconv>
+#include <string_view>
+
 #include "encoding.h"
 
 namespace shipside {
@@ -19,10 +22,28 @@ constexpr uint8_t kSignaturePrefix[4] = {0xE2, 0x80, 0x94, 0x20};  // "— "
 struct Line {
   const uint8_t* data;
   size_t size;
-  bool Equals(const std::string& s) const {
+  bool Equals(std::string_view s) const {
     return s.size() == size && (size == 0 || memcmp(s.data(), data, size) == 0);
   }
 };
+
+// Rekor v1 signs the service name and a canonical positive int64 tree ID.
+// Match the original bytes, including the separator, without normalizing.
+bool IsRekorV1Origin(Line line) {
+  constexpr std::string_view service = kRekorV1Service;
+  std::string_view origin(reinterpret_cast<const char*>(line.data), line.size);
+  if (origin.substr(0, service.size()) != service ||
+      origin.substr(service.size(), 3) != " - ") {
+    return false;
+  }
+  origin.remove_prefix(service.size() + 3);
+  if (origin.empty() || origin.size() > 19 || origin.front() == '0')
+    return false;
+  int64_t id;
+  const char* end = origin.data() + origin.size();
+  auto parsed = std::from_chars(origin.data(), end, id);
+  return parsed.ec == std::errc{} && parsed.ptr == end && id > 0;
+}
 
 // Splits [data, data + size) on '\n'. A trailing '\n' yields an empty last
 // line, which callers ignore.
@@ -149,7 +170,8 @@ bool VerifyCheckpoint(const uint8_t* note, size_t size,
 
   std::vector<const TrustedLog*> candidates;
   for (const TrustedLog& log : logs) {
-    if (text_lines[0].Equals(log.origin))
+    if (log.rekor_v1 ? IsRekorV1Origin(text_lines[0])
+                     : text_lines[0].Equals(log.origin))
       candidates.push_back(&log);
   }
   if (candidates.empty())
@@ -186,7 +208,10 @@ bool VerifyCheckpoint(const uint8_t* note, size_t size,
         blob.size() < 4) {
       continue;
     }
+    const Line name{line.data + 4, space - 4};
     for (const TrustedLog* log : candidates) {
+      if (log->rekor_v1 && !name.Equals(kRekorV1Service))
+        continue;
       if (memcmp(blob.data(), log->key_hint.data(), 4) == 0 &&
           VerifySignature(log->key, text_digest, blob.data() + 4,
                           blob.size() - 4)) {

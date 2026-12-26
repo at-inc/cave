@@ -11,6 +11,7 @@
 import { join } from 'node:path';
 import {
   formatTimestamp,
+  REKOR_V1_SERVICE,
   hexDecodeOrNull,
   isHex,
   isValidPoint,
@@ -34,6 +35,7 @@ import {
   flag,
   HEX40_RE,
   HEX64_RE,
+  ID_RE,
   int,
   list,
   need,
@@ -147,6 +149,8 @@ const ROOT_OPTS: OptSpec = {
   'root-threshold': { type: 'string' },
   'targets-threshold': { type: 'string' },
   log: { type: 'string', multiple: true },
+  'rekor-v1': { type: 'string' },
+  'remove-rekor-v1': { type: 'boolean' },
   'dev-log': { type: 'boolean' },
   'remove-log': { type: 'string', multiple: true },
   days: { type: 'string' },
@@ -164,6 +168,8 @@ const TARGETS_OPTS: OptSpec = {
   undelegate: { type: 'string', multiple: true },
   builder: { type: 'string', multiple: true },
   'revoke-builder': { type: 'string', multiple: true },
+  'product-policy': { type: 'string', multiple: true },
+  'remove-product-policy': { type: 'string', multiple: true },
   days: { type: 'string' },
   force: { type: 'boolean' },
   channel: { type: 'string' },
@@ -333,9 +339,16 @@ function rootPayload(o: Opts, base?: any): any {
   const tt = int(o, 'targets-threshold', 1) ?? thr ?? base?.roles.targets.threshold ?? usage('--threshold or --targets-threshold is required');
   let logs = base ? [...base['x-shipside'].logs] : [];
   const removed = list(o, 'remove-log');
-  logs = logs.filter((l: any) => !removed.includes(l.origin));
+  logs = logs.filter((l: any) => l.rekorV1 ? !flag(o, 'remove-rekor-v1') : !removed.includes(l.origin));
+  const rekorKey = str(o, 'rekor-v1');
+  if (rekorKey !== undefined) {
+    const point = hexDecodeOrNull(rekorKey);
+    if (!point || !isValidPoint(point)) usage('--rekor-v1 takes a 130-hex P-256 point');
+    if (logs.some((l: any) => l.rekorV1)) usage('already listed, use --remove-rekor-v1 to replace the key');
+    logs.push({ rekorV1: REKOR_V1_SERVICE, public: rekorKey });
+  }
   for (const l of parseLogs(o)) if (!logs.some((x: any) => x.origin === l.origin)) logs.push(l);
-  if (!logs.length) usage('the root needs at least one log: --log ORIGIN=POINT or --dev-log');
+  if (!logs.length) usage('the root needs at least one log: --log ORIGIN=POINT, --rekor-v1 POINT or --dev-log');
   const days = int(o, 'days', 1) ?? 365;
   const sortedReg: Registry = Object.fromEntries(Object.keys(reg).sort().map((h) => [h, { ...reg[h]!, keys: [...reg[h]!.keys].sort() }]));
   const xs = { ...(base ? base['x-shipside'] : {}), logs, channel: channelFor(o, base), holders: sortedReg };
@@ -424,6 +437,46 @@ export function builderProblem(b: any): string | undefined {
   return 'kind must be github-actions or dsse-key';
 }
 
+// What signer tools accept in a rebuild policy (FORMAT §5.4; the Swift signer's RebuildPolicy.parse).
+const REBUILD_MEMBERS = new Set(['channel', 'sequence', 'product', 'version']);
+const REBUILD_PASSTHROUGH = new Set(['PATH', 'HOME', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONFIG', 'USER', 'SOURCE_DATE_EPOCH']);
+const isCheckoutPath = (p: unknown) => typeof p === 'string' && p.length > 0 && !p.startsWith('/') && p.split('/').every((c) => c !== '' && c !== '..');
+
+/** Checks a product policy (`x-shipside.products.<product>`) against FORMAT §5.4. Returns the first problem. */
+export function productPolicyProblem(p: any): string | undefined {
+  if (typeof p !== 'object' || p === null || Array.isArray(p)) return 'not an object';
+  for (const k of Object.keys(p)) if (k !== 'rebuild') return `unknown member ${k} (only rebuild)`;
+  const r = p.rebuild;
+  if (r === undefined) return 'missing rebuild';
+  if (typeof r !== 'object' || r === null || Array.isArray(r)) return 'rebuild is not an object';
+  for (const k of Object.keys(r)) if (!['channels', 'command', 'env', 'compare'].includes(k)) return `unknown member rebuild.${k}`;
+  if (!Array.isArray(r.channels) || !r.channels.every((c: unknown) => typeof c === 'string' && ID_RE.test(c))) return 'rebuild.channels must list channel ids';
+  if (new Set(r.channels).size !== r.channels.length) return 'rebuild.channels has a duplicate';
+  if (!Array.isArray(r.command) || r.command.length < 1 || !r.command.every((c: unknown) => typeof c === 'string' && c.length > 0)) return 'rebuild.command must be a non-empty argv array';
+  if (r.env !== undefined) {
+    if (typeof r.env !== 'object' || r.env === null || Array.isArray(r.env)) return 'rebuild.env is not an object';
+    for (const [name, member] of Object.entries(r.env)) {
+      if (!/^[A-Z_][A-Z0-9_]*$/.test(name)) return `rebuild.env: bad variable name ${name}`;
+      if (REBUILD_PASSTHROUGH.has(name)) return `rebuild.env must not map ${name}, which comes from the signer's environment`;
+      if (typeof member !== 'string' || !REBUILD_MEMBERS.has(member)) return `rebuild.env.${name} must name channel, sequence, product or version`;
+    }
+  }
+  const c = r.compare;
+  if (typeof c !== 'object' || c === null || Array.isArray(c)) return 'rebuild.compare is not an object';
+  if (c.kind === 'nitro-pcrs') {
+    for (const k of Object.keys(c)) if (k !== 'kind' && k !== 'path') return `unknown member rebuild.compare.${k}`;
+    if (!isCheckoutPath(c.path)) return 'rebuild.compare.path must be a relative path inside the checkout';
+    return undefined;
+  }
+  if (c.kind === 'sha256') {
+    for (const k of Object.keys(c)) if (k !== 'kind' && k !== 'artifacts') return `unknown member rebuild.compare.${k}`;
+    if (typeof c.artifacts !== 'object' || c.artifacts === null || Array.isArray(c.artifacts) || !Object.keys(c.artifacts).length) return 'rebuild.compare.artifacts must map artifact names to paths';
+    for (const [name, path] of Object.entries(c.artifacts)) if (!isCheckoutPath(path)) return `rebuild.compare.artifacts.${name} must be a relative path inside the checkout`;
+    return undefined;
+  }
+  return 'rebuild.compare.kind must be nitro-pcrs or sha256';
+}
+
 /** Delegated keys must be registered (by point) under a holder of the root that is not rootOnly. */
 function delegationKeyProblem(t: any, root: any): string | undefined {
   if (!registryOf(root)) return undefined;
@@ -482,6 +535,29 @@ function targetsPayload(o: Opts, base: any | undefined, root: any): any {
     const i = t['x-shipside'].builders.findIndex((x: any) => x.id === b.id);
     if (i >= 0) t['x-shipside'].builders[i] = b;
     else t['x-shipside'].builders.push(b);
+  }
+  // Product policies (FORMAT §5.4): read by signer tools, so they ride in the signed targets.
+  for (const id of list(o, 'remove-product-policy')) {
+    checkId(id, '--remove-product-policy');
+    const pm = t['x-shipside'].products;
+    if (!pm?.[id]) die(`--remove-product-policy ${id}: targets ${t.version - 1} has no policy for ${id}`);
+    delete pm[id];
+    if (!Object.keys(pm).length) delete t['x-shipside'].products;
+  }
+  for (const spec of list(o, 'product-policy')) {
+    const eq = spec.indexOf('=');
+    if (eq < 1) usage('--product-policy PRODUCT=FILE');
+    const id = checkId(spec.slice(0, eq), '--product-policy');
+    const f = spec.slice(eq + 1);
+    const p = f.trim().startsWith('{') ? JSON.parse(f) : readShipside(f);
+    const problem = productPolicyProblem(p);
+    if (problem) die(`product policy ${id} (${f}): ${problem}`);
+    (t['x-shipside'].products ??= {})[id] = p;
+  }
+  for (const [id, p] of Object.entries<any>(t['x-shipside'].products ?? {})) {
+    const ch = t['x-shipside'].channel;
+    if (!p.rebuild.channels.includes(ch)) note(`note: the ${id} rebuild policy does not list this targets' channel ${ch}, so signers may skip the rebuild`);
+    if (!t.delegations.roles.some((r: any) => r.paths.includes(id))) note(`note: no role is delegated product ${id}; its policy has no effect yet`);
   }
   // Drop keys no role uses any more.
   const used = new Set<string>(t.delegations.roles.flatMap((r: any) => r.keyids));

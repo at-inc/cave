@@ -274,9 +274,10 @@ export function verifyChain(view: LedgerView, pinned: Uint8Array, logged?: Logge
       explained.set(x.digest, `${x.s.tags[0]}:${x.s.path}`);
     }
     // Any change to the log list is a finding (FORMAT §9): a new log is where a hidden release goes.
-    const logKey = (x: Root) => x.logs.map((l) => `${l.origin}|${hexEncode(l.public)}`).sort().join('\n');
+    const name = (l: Root['logs'][number]) => (l.isRekorV1 ? 'rekorV1 ' : '') + JSON.stringify(l.origin);
+    const logKey = (x: Root) => x.logs.map((l) => `${name(l)}|${hexEncode(l.public)}`).sort().join('\n');
     if (logKey(ok[0]!.P) !== logKey(R)) {
-      findings.push({ kind: 'log-change', detail: `root ${v} changes the log list: ${ok[0]!.P.logs.map((l) => JSON.stringify(l.origin)).join(', ')} (was ${R.logs.map((l) => JSON.stringify(l.origin)).join(', ')})` });
+      findings.push({ kind: 'log-change', detail: `root ${v} changes the log list: ${ok[0]!.P.logs.map(name).join(', ')} (was ${R.logs.map(name).join(', ')})` });
     }
     // Holder changes are reported (FORMAT §8.3 item 4, §9): keys added or removed per holder,
     // recovery markers, root-only holders.

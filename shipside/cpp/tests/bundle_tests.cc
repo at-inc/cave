@@ -96,7 +96,9 @@ struct World {
   }
   std::string Root(uint64_t version, const std::vector<const TestKey*>& keys,
                    uint64_t threshold,
-                   const std::string& expires = "2028-11-25T00:00:00Z") const {
+                   const std::string& expires = "2028-11-25T00:00:00Z",
+                   const std::string& log_fields =
+                       std::string("\"origin\":\"") + kOrigin + "\",") const {
     return Canonical(
         "{\"_type\":\"root\",\"spec_version\":\"1.0.31\",\"version\":" +
         std::to_string(version) + ",\"expires\":\"" + expires +
@@ -105,8 +107,8 @@ struct World {
         ",\"threshold\":" + std::to_string(threshold) +
         "},\"targets\":{\"keyids\":" + IdList(keys) + ",\"threshold\":" +
         std::to_string(threshold) +
-        "}},\"x-shipside\":{\"logs\":[{\"origin\":\"" + kOrigin +
-        "\",\"public\":\"" + Hex(log.point().data(), 65) + "\"}]}}");
+        "}},\"x-shipside\":{\"logs\":[{" + log_fields +
+        "\"public\":\"" + Hex(log.point().data(), 65) + "\"}]}}");
   }
   std::string Targets(uint64_t version, const std::string& builder,
                       const std::string& delegation_keys,
@@ -154,6 +156,8 @@ struct RekorOptions {
   bool wrong_digest = false;
   bool bad_checkpoint = false;
   bool bad_inclusion = false;
+  std::string origin = kOrigin;
+  std::string name = "rekor.example";
 };
 
 std::string Rekor(const World& w, const Digest& digest, const TestKey& signer,
@@ -172,7 +176,7 @@ std::string Rekor(const World& w, const Digest& digest, const TestKey& signer,
   std::vector<uint8_t> body_bytes = Bytes(body);
   Digest root = shipside::internal::LeafHash(body_bytes.data(),
                                              body_bytes.size());
-  std::string text = std::string(kOrigin) + "\n1\n" +
+  std::string text = opt.origin + "\n1\n" +
                      B64(std::vector<uint8_t>(root.begin(), root.end())) +
                      "\n";
   shipside::internal::TrustedLog log;
@@ -185,7 +189,7 @@ std::string Rekor(const World& w, const Digest& digest, const TestKey& signer,
       signed_text.size()));
   blob.insert(blob.end(), note_sig.begin(), note_sig.end());
   std::string note =
-      text + "\n\xE2\x80\x94 rekor.example " + B64(blob) + "\n";
+      text + "\n\xE2\x80\x94 " + opt.name + " " + B64(blob) + "\n";
   if (opt.bad_inclusion)
     root[3] ^= 1;
   return "{\"logIndex\":7,\"leafIndex\":0,\"treeSize\":1,\"rootHash\":\"" +
@@ -903,6 +907,81 @@ void RunBundleTests() {
     o.bad_checkpoint = true;
     c.release = Envelope(w, kRelease, statement, {S(w.p1), S(w.p2)}, o);
     CHECK(Code(w, root1, c, in) == Error::kRekorCheckpoint);
+  }
+  // Only an authenticated rekorV1 entry follows shards. All test heads,
+  // including the malformed ones, are signed over their actual origin.
+  {
+    auto trust = [&](const std::string& fields, uint64_t version = 1) {
+      return w.Root(version, root_keys, 2, "2028-11-25T00:00:00Z", fields);
+    };
+    const std::string service = R"("rekorV1":"rekor.sigstore.dev",)";
+    const std::string approved = trust(service);
+    const std::string exact = trust(R"("origin":"rekor.sigstore.dev - 1",)");
+    for (const char* fields :
+         {"", R"("rekorV1":true,)", R"("rekorV1":"rekor.example",)",
+          R"("origin":"x","rekorV1":"rekor.sigstore.dev",)",
+          R"("origin":false,"rekorV1":"rekor.sigstore.dev",)"}) {
+      CHECK(Code(w, trust(fields), base, in) == Error::kSchema);
+    }
+
+    RekorOptions o;
+    o.name = "rekor.sigstore.dev";
+    o.origin = "rekor.sigstore.dev - 1";
+    Case c;
+    c.targets = Envelope(w, kTuf, targets, {S(w.r1), S(w.r3)}, o);
+    auto release = [&] {
+      c.release = Envelope(w, kRelease, statement, {S(w.p1), S(w.p2)}, o);
+    };
+    release();
+    CHECK(Run(w, exact, c, in, &out, &e));
+    o.origin = "rekor.sigstore.dev - 9223372036854775807";
+    release();
+    CHECK(Run(w, approved, c, in, &out, &e));
+    CHECK(Code(w, exact, c, in) == Error::kRekorCheckpoint);
+
+    // The new selector cannot authorize its own root rotation.
+    Case rotation = c;
+    std::string next = trust(service, 2);
+    rotation.roots =
+        "[" + Envelope(w, kTuf, next, {S(w.r1), S(w.r3)}, o) + "]";
+    CHECK(Code(w, exact, rotation, in) == Error::kRekorCheckpoint);
+    RekorOptions old = o;
+    old.origin = "rekor.sigstore.dev - 1";
+    rotation.roots =
+        "[" + Envelope(w, kTuf, next, {S(w.r1), S(w.r3)}, old) + "]";
+    CHECK(Run(w, exact, rotation, in, &out, &e));
+
+    // Correct origin and name, untrusted log key.
+    World other;
+    c.release = Envelope(other, kRelease, statement, {S(w.p1), S(w.p2)}, o);
+    CHECK(Code(w, approved, c, in) == Error::kRekorCheckpoint);
+    o.name = "rekor.sigstore.dev.example";
+    release();
+    CHECK(Code(w, approved, c, in) == Error::kRekorCheckpoint);
+    o.origin = "rekor.sigstore.dev - 1";
+    release();
+    CHECK(Run(w, exact, c, in, &out, &e));  // Original name semantics.
+    o.name = "rekor.sigstore.dev";
+    for (const char* id : {"", "0", "01", "+1", "-1", " 1", "1 ", "1x",
+                           "9223372036854775808", "10000000000000000000"}) {
+      o.origin = std::string("rekor.sigstore.dev - ") + id;
+      release();
+      CHECK(Code(w, approved, c, in) == Error::kRekorCheckpoint);
+    }
+    for (const char* origin : {"rekor.sigstore.dev", "rekor.sigstore.dev-1",
+                               "rekor.sigstore.dev.example - 1", kOrigin}) {
+      o.origin = origin;
+      release();
+      CHECK(Code(w, approved, c, in) == Error::kRekorCheckpoint);
+    }
+    o.origin = "rekor.sigstore.dev - 2";
+    o.bad_checkpoint = true;
+    release();
+    CHECK(Code(w, approved, c, in) == Error::kRekorCheckpoint);
+    o.bad_checkpoint = false;
+    o.bad_inclusion = true;
+    release();
+    CHECK(Code(w, approved, c, in) == Error::kRekorInclusion);
   }
   // Root rotation: v2 has new keys and needs both thresholds.
   {
